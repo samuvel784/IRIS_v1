@@ -1,0 +1,45 @@
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# API keys & config
+config/api_keys.json
+config/api_keys.json.bak
+config/api_keys.enc
+
+# Runtime data
+data/
+
+# Logs
+logs/
+audit_logs/
+
+# User memory
+memory/long_term.json
+
+# Environment
+.env
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Test artifacts
+test_results/
+.coverage
+htmlcov/

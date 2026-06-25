@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#020814">
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="style.css">
+  <title>IRIS Mobile</title>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>J.A.R.V.I.S</h1>
+      <div><span id="status-dot" class="status-dot offline"></span> <span id="status-text">Disconnected</span></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Connection</div>
+      <div style="display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap">
+        <input id="host-input" placeholder="Host" style="flex:2;padding:8px;border-radius:8px;border:1px solid rgba(0,212,255,0.3);background:rgba(0,10,20,0.9);color:#e0e8f0;font-size:13px;outline:none">
+        <input id="port-input" placeholder="Port" value="8765" style="flex:1;padding:8px;border-radius:8px;border:1px solid rgba(0,212,255,0.3);background:rgba(0,10,20,0.9);color:#e0e8f0;font-size:13px;outline:none;max-width:80px">
+      </div>
+      <input id="token-input" placeholder="Auth token (optional)" type="password" style="width:100%;padding:8px;border-radius:8px;border:1px solid rgba(0,212,255,0.3);background:rgba(0,10,20,0.9);color:#e0e8f0;font-size:13px;outline:none;margin-bottom:6px">
+      <button id="connect-btn" class="btn-sub">Connect</button>
+    </div>
+
+    <div class="card">
+      <div class="card-title">System</div>
+      <div class="stat-row"><span>CPU</span><span id="cpu-val">--</span></div>
+      <div class="stat-bar"><div id="cpu-fill" class="stat-bar-fill green" style="width:0%"></div></div>
+      <div class="stat-row"><span>RAM</span><span id="ram-val">--</span></div>
+      <div class="stat-bar"><div id="ram-fill" class="stat-bar-fill green" style="width:0%"></div></div>
+      <div class="stat-row"><span>Active Window</span><span id="win-val" style="font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">--</span></div>
+      <div class="stat-row"><span>Clipboard</span><span id="clip-val" style="font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">--</span></div>
+      <button id="refresh-btn" class="btn-sub">Refresh</button>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Chat</div>
+      <div id="chat-log"></div>
+      <div class="input-row">
+        <input id="msg-input" placeholder="Command IRIS..." autocomplete="off">
+        <button id="send-btn">Send</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Notifications</div>
+      <div id="notif-list"></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
