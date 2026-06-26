@@ -19,16 +19,21 @@ def _save(data: dict):
     STATS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
-def record_usage(tool: str, success: bool, duration_ms: int = 0):
+def record_usage(tool: str, success: bool, duration_ms: int = 0, intent: str = ""):
     stats = _load()
     if tool not in stats:
-        stats[tool] = {"calls": 0, "successes": 0, "failures": 0, "total_time_ms": 0}
+        stats[tool] = {"calls": 0, "successes": 0, "failures": 0, "total_time_ms": 0, "intents": {}}
     stats[tool]["calls"] += 1
     stats[tool]["total_time_ms"] += duration_ms
     if success:
         stats[tool]["successes"] += 1
     else:
         stats[tool]["failures"] += 1
+    if intent:
+        intent_data = stats[tool].setdefault("intents", {})
+        intent_entry = intent_data.setdefault(intent[:50], {"calls": 0, "total_time_ms": 0})
+        intent_entry["calls"] += 1
+        intent_entry["total_time_ms"] += duration_ms
     _save(stats)
 
 
@@ -69,3 +74,51 @@ def get_best_tool_for(task_keywords: str) -> str | None:
         scored.append((rate, data["calls"], tool))
     scored.sort(key=lambda x: (-x[0], -x[1]))
     return scored[0][2] if scored else None
+
+
+def record_verification(tool: str, verified: bool):
+    stats = _load()
+    if tool not in stats:
+        stats[tool] = {"calls": 0, "successes": 0, "failures": 0, "total_time_ms": 0, "verifications": {"passed": 0, "failed": 0}}
+    ver = stats[tool].setdefault("verifications", {"passed": 0, "failed": 0})
+    if verified:
+        ver["passed"] += 1
+    else:
+        ver["failed"] += 1
+    _save(stats)
+
+
+def get_avg_duration(tool: str, intent: str = "") -> float:
+    stats = _load().get(tool)
+    if not stats:
+        return 0.0
+    if intent:
+        intent_data = stats.get("intents", {})
+        entry = intent_data.get(intent[:50])
+        if entry and entry["calls"] > 0:
+            return entry["total_time_ms"] / entry["calls"]
+    if stats["calls"] > 0:
+        return stats["total_time_ms"] / stats["calls"]
+    return 0.0
+
+
+def get_tool_scores() -> list[dict]:
+    stats = _load()
+    if not stats:
+        return []
+    scored = []
+    for tool, data in stats.items():
+        calls = data.get("calls", 0)
+        rate = data["successes"] / calls if calls > 0 else 0
+        avg_ms = data["total_time_ms"] / calls if calls > 0 else 0
+        ver = data.get("verifications", {})
+        ver_rate = ver["passed"] / (ver["passed"] + ver["failed"]) if (ver.get("passed", 0) + ver.get("failed", 0)) > 0 else None
+        scored.append({
+            "tool": tool,
+            "calls": calls,
+            "success_rate": rate,
+            "avg_duration_ms": avg_ms,
+            "verification_rate": ver_rate,
+        })
+    scored.sort(key=lambda x: (-x["success_rate"], -x["calls"]))
+    return scored

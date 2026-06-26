@@ -21,3 +21,5 @@ PyQt6
 scipy<1.14
 chromadb
 faiss-cpu
+sympy
+bleak

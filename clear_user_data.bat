@@ -28,9 +28,9 @@ if exist data\ (
 )
 
 REM ---- Remove memory ----
-if exist memory\long_term.json (
-    del /q memory\long_term.json
-    echo [DEL] memory\long_term.json
+if exist memory\ (
+    rmdir /s /q memory
+    echo [DEL] memory\
 )
 
 REM ---- Backup API config instead of deleting ----

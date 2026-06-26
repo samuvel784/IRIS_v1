@@ -1,0 +1,16 @@
+{
+    "version": 1,
+    "created": "2026-06-26",
+    "updated": "2026-06-26",
+    "data": {
+        "name": "Focus",
+        "apps": [],
+        "settings": {
+            "volume": 10,
+            "brightness": 40,
+            "power_mode": "power_saver",
+            "focus_assist": "alarms_only"
+        },
+        "commands": []
+    }
+}

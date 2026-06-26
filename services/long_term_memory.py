@@ -8,8 +8,11 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 SESSION_LOG_PATH = DATA_DIR / "session_log.jsonl"
 CONSOLIDATED_PATH = DATA_DIR / "consolidated_memory.json"
 SUMMARY_PATH = DATA_DIR / "session_summaries.jsonl"
+ACTIVITY_LOG_PATH = DATA_DIR / "activity_timeline.jsonl"
 MAX_SESSIONS = 50
 LOCK = threading.Lock()
+
+_activity_subscribers = []
 
 
 # ---------------------------------------------------------------------------
@@ -160,6 +163,52 @@ def get_episodic_context() -> str:
     return "\n".join(lines)
 
 
+def _activity_event_handler(event_type: str, data):
+    if event_type in ("tool.started", "tool.completed", "tool.failed",
+                      "task.started", "task.completed", "task.failed",
+                      "planner.started", "planner.completed"):
+        log_action(event_type, data)
+
+
+def init_activity_tracking():
+    try:
+        from services.event_bus import EventType, get_bus
+        bus = get_bus()
+        for et in (EventType.TOOL_STARTED, EventType.TOOL_COMPLETED, EventType.TOOL_FAILED,
+                   EventType.TASK_STARTED, EventType.TASK_COMPLETED, EventType.TASK_FAILED,
+                   EventType.PLANNER_STARTED, EventType.PLANNER_COMPLETED):
+            bus.subscribe(et, _activity_event_handler)
+    except Exception:
+        pass
+
+
+def log_action(action: str, data=None) -> dict:
+    entry = {
+        "type": action,
+        "timestamp": datetime.now().isoformat(),
+        "data": data or {},
+    }
+    with LOCK:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with open(ACTIVITY_LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return entry
+
+
+def get_activity_timeline(limit: int = 50) -> list[dict]:
+    if not ACTIVITY_LOG_PATH.exists():
+        return []
+    with LOCK:
+        lines = ACTIVITY_LOG_PATH.read_text(encoding="utf-8").strip().splitlines()
+    entries = []
+    for line in reversed(lines[-limit:]):
+        try:
+            entries.append(json.loads(line))
+        except (json.JSONDecodeError, Exception):
+            continue
+    return entries
+
+
 def get_consolidated_context() -> str:
     if not CONSOLIDATED_PATH.exists():
         return ""
@@ -176,3 +225,58 @@ def get_consolidated_context() -> str:
     except (json.JSONDecodeError, Exception):
         pass
     return ""
+
+
+def search_timeline(query: str = "", tool: str = "", status: str = "", limit: int = 50) -> list[dict]:
+    entries = get_activity_timeline(limit=500)
+    results = []
+    query_lower = query.lower().strip()
+    for entry in entries:
+        data = entry.get("data", {})
+        entry_type = entry.get("type", "")
+        if tool and tool not in data.get("name", ""):
+            continue
+        if status and status not in entry_type:
+            continue
+        if query_lower:
+            match = False
+            for val in (entry.get("type", ""), str(data)):
+                if query_lower in val.lower():
+                    match = True
+                    break
+            if not match:
+                continue
+        results.append(entry)
+        if len(results) >= limit:
+            break
+    return results
+
+
+def get_timeline(limit: int = 50, since: str = "") -> list[dict]:
+    entries = get_activity_timeline(limit=limit)
+    if since:
+        try:
+            from datetime import datetime
+            since_dt = datetime.fromisoformat(since)
+            entries = [e for e in entries if e.get("timestamp", "") >= since]
+        except Exception:
+            pass
+    return entries
+
+
+def export_timeline(fmt: str = "json") -> str:
+    entries = get_activity_timeline(limit=200)
+    if fmt == "json":
+        return json.dumps(entries, indent=2, ensure_ascii=False)
+    elif fmt == "csv":
+        lines = ["timestamp,type,tool,status"]
+        for e in entries:
+            ts = e.get("timestamp", "")
+            et = e.get("type", "")
+            data = e.get("data", {})
+            tool_name = data.get("name", "") if isinstance(data, dict) else ""
+            lines.append(f"{ts},{et},{tool_name},")
+        return "\n".join(lines)
+    lines = [f"[{e.get('timestamp','')[:19]}] {e.get('type','')}: {str(e.get('data',{}))[:120]}"
+             for e in entries]
+    return "\n".join(lines)

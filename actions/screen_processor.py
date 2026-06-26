@@ -190,7 +190,7 @@ class _LiveSession:
             speech_config=types.SpeechConfig(
                 voice_config=types.VoiceConfig(
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                        voice_name="Charon"
+                        voice_name="Despina"
                     )
                 )
             ),
@@ -302,23 +302,22 @@ def _ensure_started(player=None):
 
 
 def screen_process(
-    parameters:     dict,
+    parameters:     dict = None,
     response:       str | None = None,
     player=None,
     session_memory=None,
-) -> bool:
-    user_text = (parameters or {}).get("text") or (parameters or {}).get("user_text", "")
+) -> str:
+    parameters = parameters or {}
+    user_text = parameters.get("text") or parameters.get("user_text", "")
     user_text = (user_text or "").strip()
     if not user_text:
-        print("[ScreenProcess] [!] No user_text provided.")
-        return False
+        return "ERROR: No user_text provided for screen processing."
 
-    angle = (parameters or {}).get("angle", "screen").lower().strip()
+    angle = parameters.get("angle", "screen").lower().strip()
     _ensure_started(player=player)
 
     try:
         if angle == "camera":
-            # Start real-time camera tracker
             try:
                 from services.camera_tracker import start_tracker
                 start_tracker()
@@ -336,11 +335,10 @@ def screen_process(
                 player.notify("IRIS", "Screenshot taken for analysis")
     except Exception as e:
         import traceback; traceback.print_exc()
-        print(f"[ScreenProcess] [FAIL] Capture error: {e}")
-        return False
+        return f"ERROR: Screen capture failed: {e}"
 
     _live.analyze(image_bytes, mime_type, user_text)
-    return True
+    return "Screen captured and sent for analysis."
 
 
 def warmup_session(player=None):

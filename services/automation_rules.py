@@ -164,3 +164,92 @@ def activate_preset(name: str) -> str:
         _execute_action(rule["action"], rule["params"])
         count += 1
     return f"Activated '{name}' mode: {preset['description']}"
+
+
+def execute_dag(nodes: list[dict], context: dict = None) -> str:
+    """Execute a DAG of automation nodes.
+    
+    Nodes can be: action, condition/switch, wait, verify, notify.
+    Execution starts at the first node and follows branches.
+    """
+    context = context or {}
+    node_map = {n["id"]: n for n in nodes}
+    results = []
+
+    def _exec_node(node_id: str, visited: set = None):
+        if visited is None:
+            visited = set()
+        if node_id in visited:
+            results.append(f"CIRCULAR: {node_id}")
+            return
+        visited.add(node_id)
+
+        node = node_map.get(node_id)
+        if not node:
+            results.append(f"NODE_NOT_FOUND: {node_id}")
+            return
+
+        ntype = node["type"]
+
+        if ntype == "action":
+            tool = node.get("tool", "")
+            params = node.get("params", {})
+            try:
+                from agent.executor import _call_tool
+                res = _call_tool(tool, params, speak=None)
+                results.append(f"{node_id}: {res[:100]}")
+                context[node_id] = {"result": res}
+            except Exception as e:
+                results.append(f"{node_id}: ERROR {e}")
+                context[node_id] = {"error": str(e)}
+
+        elif ntype in ("condition", "switch"):
+            condition = node.get("condition", "True")
+            branches = node.get("branches", {})
+            try:
+                safe_context = {k: v for k, v in context.items() if isinstance(v, (int, float, str, bool, list, dict))}
+                eval_result = bool(eval(condition, {"__builtins__": {}}, safe_context))
+            except Exception:
+                eval_result = False
+            branch_key = "true" if eval_result else "false"
+            next_ids = branches.get(branch_key, branches.get("default", []))
+            for nid in next_ids:
+                _exec_node(nid, visited.copy())
+
+        elif ntype == "wait":
+            duration = float(node.get("duration", 1))
+            time.sleep(duration)
+            results.append(f"{node_id}: waited {duration}s")
+            next_ids = node.get("next", [])
+            for nid in next_ids:
+                _exec_node(nid, visited.copy())
+
+        elif ntype == "verify":
+            target = node.get("target", "")
+            expected = node.get("expected", "")
+            actual = context.get(target, {})
+            if isinstance(actual, dict):
+                passed = str(actual.get("result", "")) == str(expected)
+            else:
+                passed = str(actual) == str(expected)
+            results.append(f"{node_id}: verify={passed}")
+            branch = "true" if passed else "false"
+            for nid in node.get("branches", {}).get(branch, []):
+                _exec_node(nid, visited.copy())
+
+        elif ntype == "notify":
+            title = node.get("title", "IRIS")
+            message = node.get("message", "")
+            try:
+                from services.notification_service import notify
+                notify(title, message)
+            except Exception:
+                pass
+            results.append(f"{node_id}: notified '{message[:60]}'")
+            for nid in node.get("next", []):
+                _exec_node(nid, visited.copy())
+
+    if nodes:
+        _exec_node(nodes[0]["id"])
+
+    return "\n".join(results) if results else "No nodes executed."

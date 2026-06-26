@@ -58,6 +58,21 @@ def send_email(to: str, subject: str, body: str, cc: str = "") -> str:
         return f"ERROR sending email: {e}"
 
 
+def handle_email(parameters: dict) -> str:
+    action = parameters.get("action", "send")
+    if action == "send":
+        to = parameters.get("to", "")
+        subject = parameters.get("subject", "")
+        body = parameters.get("body", "")
+        cc = parameters.get("cc", "")
+        return send_email(to=to, subject=subject, body=body, cc=cc)
+    elif action == "read":
+        folder = parameters.get("folder", "INBOX")
+        limit = int(parameters.get("limit", 5))
+        return read_emails(folder=folder, limit=limit)
+    return "ERROR: Unknown email action. Use 'send' or 'read'."
+
+
 def read_emails(folder: str = "INBOX", limit: int = 5) -> str:
     try:
         smtp_cfg = _get_smtp_config()

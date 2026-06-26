@@ -5,6 +5,7 @@ import sys
 import os
 import traceback
 import time
+import random
 from collections import deque
 from pathlib import Path
 
@@ -35,9 +36,18 @@ from actions.web_search        import web_search as web_search_action
 from actions.computer_control  import computer_control
 from actions.game_updater      import game_updater
 from actions.email_client      import send_email, read_emails
+from actions.calendar_service  import calendar_service
+from actions.spotify_service   import spotify_service
+from actions.telegram_bot      import telegram_service
+from actions.database_client   import database_service
+from actions.bluetooth_devices import bluetooth_devices
+from actions.export_chat       import export_chat
+from actions.math_solver       import math_solver
+from actions.notes_app         import notes_app
 
-from plugin_loader import get_plugin_tool_declarations, get_plugin_handlers
-from tools import TOOL_DECLARATIONS as NEW_TOOL_DECLARATIONS, HANDLERS as TOOL_HANDLERS, format_result as fmt_tool
+from plugin_loader import get_plugin_handlers
+from tools import HANDLERS as TOOL_HANDLERS, format_result as fmt_tool
+from config.tool_definitions import TOOL_DECLARATIONS
 from services.notification_service import notify
 from services.context_service import save_turn, format_context_for_prompt, build_ambient_block
 from services.watcher_service import start_watchers, set_clipboard_callback, set_idle_callback
@@ -189,694 +199,6 @@ def _update_memory_async(user_text: str, iris_text: str) -> None:
         if "429" not in str(e):
             print(f"[Memory] [!] {e}")
 
-TOOL_DECLARATIONS = [
-    {
-        "name": "open_app",
-        "description": (
-            "Opens any application on the Windows computer. "
-            "Use this whenever the user asks to open, launch, or start any app, "
-            "website, or program. Always call this tool -- never just say you opened it."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "app_name": {
-                    "type": "STRING",
-                    "description": "Exact name of the application (e.g. 'WhatsApp', 'Chrome', 'Spotify')"
-                }
-            },
-            "required": ["app_name"]
-        }
-    },
-    {
-        "name": "web_search",
-        "description": "Searches the web for any information.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "query":  {"type": "STRING", "description": "Search query"},
-                "mode":   {"type": "STRING", "description": "search (default) or compare"},
-                "items":  {"type": "ARRAY", "items": {"type": "STRING"}, "description": "Items to compare"},
-                "aspect": {"type": "STRING", "description": "price | specs | reviews"}
-            },
-            "required": ["query"]
-        }
-    },
-    {
-        "name": "weather_report",
-        "description": "Gives the weather report to user",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "city": {"type": "STRING", "description": "City name"}
-            },
-            "required": ["city"]
-        }
-    },
-    {
-        "name": "send_message",
-        "description": "Sends a text message via WhatsApp, Telegram, or other messaging platform.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "receiver":     {"type": "STRING", "description": "Recipient contact name"},
-                "message_text": {"type": "STRING", "description": "The message to send"},
-                "platform":     {"type": "STRING", "description": "Platform: WhatsApp, Telegram, etc."}
-            },
-            "required": ["receiver", "message_text", "platform"]
-        }
-    },
-    {
-        "name": "reminder",
-        "description": "Sets a timed reminder using Windows Task Scheduler.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "date":    {"type": "STRING", "description": "Date in YYYY-MM-DD format"},
-                "time":    {"type": "STRING", "description": "Time in HH:MM format (24h)"},
-                "message": {"type": "STRING", "description": "Reminder message text"}
-            },
-            "required": ["date", "time", "message"]
-        }
-    },
-    {
-        "name": "youtube_video",
-        "description": (
-            "Controls YouTube. Use for: playing videos, summarizing a video's content, "
-            "getting video info, or showing trending videos."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "action": {"type": "STRING", "description": "play | summarize | get_info | trending (default: play)"},
-                "query":  {"type": "STRING", "description": "Search query for play action"},
-                "save":   {"type": "BOOLEAN", "description": "Save summary to Notepad (summarize only)"},
-                "region": {"type": "STRING", "description": "Country code for trending e.g. TR, US"},
-                "url":    {"type": "STRING", "description": "Video URL for get_info action"},
-            },
-            "required": []
-        }
-    },
-    {
-        "name": "screen_process",
-        "description": (
-            "Captures and analyzes the screen or webcam image. "
-            "MUST be called when user asks what is on screen, what you see, "
-            "analyze my screen, look at camera, etc. "
-            "You have NO visual ability without this tool. "
-            "After calling this tool, stay SILENT -- the vision module speaks directly."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "angle": {"type": "STRING", "description": "'screen' to capture display, 'camera' for webcam. Default: 'screen'"},
-                "text":  {"type": "STRING", "description": "The question or instruction about the captured image"}
-            },
-            "required": ["text"]
-        }
-    },
-    {
-        "name": "computer_settings",
-        "description": (
-            "Controls the computer: volume, brightness, window management, keyboard shortcuts, "
-            "typing text on screen, closing apps, fullscreen, dark mode, WiFi, restart, shutdown, "
-            "scrolling, tab management, zoom, screenshots, lock screen, refresh/reload page. "
-            "Use for ANY single computer control command. NEVER route to agent_task."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "action":      {"type": "STRING", "description": "The action to perform"},
-                "description": {"type": "STRING", "description": "Natural language description of what to do"},
-                "value":       {"type": "STRING", "description": "Optional value: volume level, text to type, etc."}
-            },
-            "required": []
-        }
-    },
-    {
-        "name": "browser_control",
-        "description": (
-            "Controls the web browser. Use for: opening websites, searching the web, "
-            "clicking elements, filling forms, scrolling, any web-based task."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "action":      {"type": "STRING", "description": "go_to | search | click | type | scroll | fill_form | smart_click | smart_type | get_text | press | close | new_tab | switch_tab | list_tabs | close_tab | screenshot | go_back | execute_js | get_html"},
-                "url":         {"type": "STRING", "description": "URL for go_to / new_tab action"},
-                "query":       {"type": "STRING", "description": "Search query for search action"},
-                "engine":      {"type": "STRING", "description": "Search engine: google | bing | duckduckgo (default: google)"},
-                "selector":    {"type": "STRING", "description": "CSS selector for click/type"},
-                "text":        {"type": "STRING", "description": "Text to click or type"},
-                "description": {"type": "STRING", "description": "Element description for smart_click/smart_type"},
-                "direction":   {"type": "STRING", "description": "up or down for scroll"},
-                "amount":      {"type": "NUMBER", "description": "Scroll amount in pixels (default: 500)"},
-                "key":         {"type": "STRING", "description": "Key name for press action"},
-                "incognito":   {"type": "BOOLEAN", "description": "Open in private/incognito mode"},
-                "index":       {"type": "NUMBER", "description": "Tab index for switch_tab"},
-                "path":        {"type": "STRING", "description": "File path for screenshot (optional auto-named)"},
-                "code":        {"type": "STRING", "description": "JavaScript code for execute_js"},
-                "fields":      {"type": "STRING", "description": "JSON dict of {selector: value} pairs for fill_form"},
-                "clear_first": {"type": "BOOLEAN", "description": "Clear input before typing (default: true)"},
-            },
-            "required": ["action"]
-        }
-    },
-    {
-        "name": "file_controller",
-        "description": "Manages files and folders: list, create, delete, move, copy, rename, read, write, find, disk usage.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "action":      {"type": "STRING", "description": "list | create_file | create_folder | delete | move | copy | rename | read | write | find | largest | disk_usage | organize_desktop | info"},
-                "path":        {"type": "STRING", "description": "File/folder path or shortcut: desktop, downloads, documents, home"},
-                "destination": {"type": "STRING", "description": "Destination path for move/copy"},
-                "new_name":    {"type": "STRING", "description": "New name for rename"},
-                "content":     {"type": "STRING", "description": "Content for create_file/write"},
-                "name":        {"type": "STRING", "description": "File name to search for"},
-                "extension":   {"type": "STRING", "description": "File extension to search (e.g. .pdf)"},
-                "count":       {"type": "INTEGER", "description": "Number of results for largest"},
-            },
-            "required": ["action"]
-        }
-    },
-    {
-        "name": "desktop_control",
-        "description": "Controls the desktop: wallpaper, organize, clean, list, stats.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "action": {"type": "STRING", "description": "wallpaper | wallpaper_url | organize | clean | list | stats | task"},
-                "path":   {"type": "STRING", "description": "Image path for wallpaper"},
-                "url":    {"type": "STRING", "description": "Image URL for wallpaper_url"},
-                "mode":   {"type": "STRING", "description": "by_type or by_date for organize"},
-                "task":   {"type": "STRING", "description": "Natural language desktop task"},
-            },
-            "required": ["action"]
-        }
-    },
-    {
-        "name": "code_helper",
-        "description": "Writes, edits, explains, runs, or builds code files.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "action":      {"type": "STRING", "description": "write | edit | explain | run | build | auto (default: auto)"},
-                "description": {"type": "STRING", "description": "What the code should do or what change to make"},
-                "language":    {"type": "STRING", "description": "Programming language (default: python)"},
-                "output_path": {"type": "STRING", "description": "Where to save the file"},
-                "file_path":   {"type": "STRING", "description": "Path to existing file for edit/explain/run/build"},
-                "code":        {"type": "STRING", "description": "Raw code string for explain"},
-                "args":        {"type": "STRING", "description": "CLI arguments for run/build"},
-                "timeout":     {"type": "INTEGER", "description": "Execution timeout in seconds (default: 30)"},
-            },
-            "required": ["action"]
-        }
-    },
-    {
-        "name": "dev_agent",
-        "description": "Builds complete multi-file projects from scratch: plans, writes files, installs deps, opens VSCode, runs and fixes errors.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "description":  {"type": "STRING", "description": "What the project should do"},
-                "language":     {"type": "STRING", "description": "Programming language (default: python)"},
-                "project_name": {"type": "STRING", "description": "Optional project folder name"},
-                "timeout":      {"type": "INTEGER", "description": "Run timeout in seconds (default: 30)"},
-            },
-            "required": ["description"]
-        }
-    },
-    {
-        "name": "agent_task",
-        "description": (
-            "Executes complex multi-step tasks requiring multiple different tools. "
-            "Examples: 'research X and save to file', 'find and organize files'. "
-            "DO NOT use for single commands. NEVER use for Steam/Epic -- use game_updater."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "goal":     {"type": "STRING", "description": "Complete description of what to accomplish"},
-                "priority": {"type": "STRING", "description": "low | normal | high (default: normal)"}
-            },
-            "required": ["goal"]
-        }
-    },
-    {
-        "name": "computer_control",
-        "description": "Direct computer control: type, click, hotkeys, scroll, move mouse, screenshots, find elements on screen.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "action":      {"type": "STRING", "description": "type | smart_type | click | double_click | right_click | hotkey | press | scroll | move | copy | paste | screenshot | wait | clear_field | focus_window | screen_find | screen_click | random_data | user_data"},
-                "text":        {"type": "STRING", "description": "Text to type or paste"},
-                "x":           {"type": "INTEGER", "description": "X coordinate"},
-                "y":           {"type": "INTEGER", "description": "Y coordinate"},
-                "x1":          {"type": "INTEGER", "description": "Start X for drag action"},
-                "y1":          {"type": "INTEGER", "description": "Start Y for drag action"},
-                "x2":          {"type": "INTEGER", "description": "End X for drag action"},
-                "y2":          {"type": "INTEGER", "description": "End Y for drag action"},
-                "keys":        {"type": "STRING", "description": "Key combination e.g. 'ctrl+c'"},
-                "key":         {"type": "STRING", "description": "Single key e.g. 'enter'"},
-                "direction":   {"type": "STRING", "description": "up | down | left | right"},
-                "amount":      {"type": "INTEGER", "description": "Scroll amount (default: 3)"},
-                "seconds":     {"type": "NUMBER",  "description": "Seconds to wait"},
-                "title":       {"type": "STRING",  "description": "Window title for focus_window"},
-                "description": {"type": "STRING",  "description": "Element description for screen_find/screen_click"},
-                "type":        {"type": "STRING",  "description": "Data type for random_data"},
-                "field":       {"type": "STRING",  "description": "Field for user_data: name|email|city"},
-                "clear_first": {"type": "BOOLEAN", "description": "Clear field before typing (default: true)"},
-                "path":        {"type": "STRING",  "description": "Save path for screenshot"},
-            },
-            "required": ["action"]
-        }
-    },
-    {
-        "name": "game_updater",
-        "description": (
-            "THE ONLY tool for ANY Steam or Epic Games request. "
-            "Use for: installing, downloading, updating games, listing installed games, "
-            "checking download status, scheduling updates. "
-            "ALWAYS call directly for any Steam/Epic/game request. "
-            "NEVER use agent_task, browser_control, or web_search for Steam/Epic."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "action":    {"type": "STRING",  "description": "update | install | list | download_status | schedule | cancel_schedule | schedule_status (default: update)"},
-                "platform":  {"type": "STRING",  "description": "steam | epic | both (default: both)"},
-                "game_name": {"type": "STRING",  "description": "Game name (partial match supported)"},
-                "app_id":    {"type": "STRING",  "description": "Steam AppID for install (optional)"},
-                "hour":      {"type": "INTEGER", "description": "Hour for scheduled update 0-23 (default: 3)"},
-                "minute":    {"type": "INTEGER", "description": "Minute for scheduled update 0-59 (default: 0)"},
-                "shutdown_when_done": {"type": "BOOLEAN", "description": "Shut down PC when download finishes"},
-            },
-            "required": []
-        }
-    },
-    {
-        "name": "flight_finder",
-        "description": "Searches Google Flights and speaks the best options.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "origin":      {"type": "STRING",  "description": "Departure city or airport code"},
-                "destination": {"type": "STRING",  "description": "Arrival city or airport code"},
-                "date":        {"type": "STRING",  "description": "Departure date (any format)"},
-                "return_date": {"type": "STRING",  "description": "Return date for round trips"},
-                "passengers":  {"type": "INTEGER", "description": "Number of passengers (default: 1)"},
-                "cabin":       {"type": "STRING",  "description": "economy | premium | business | first"},
-                "save":        {"type": "BOOLEAN", "description": "Save results to Notepad"},
-            },
-            "required": ["origin", "destination", "date"]
-        }
-    },
-    {
-    "name": "file_processor",
-    "description": (
-        "Processes any file that the user has uploaded or dropped onto the interface. "
-        "Use this when the user refers to an uploaded file and wants an action on it. "
-        "Supports: images (describe/ocr/resize/compress/convert), "
-        "PDFs (summarize/extract_text/to_word), "
-        "Word docs & text files (summarize/fix/reformat/translate), "
-        "CSV/Excel (analyze/stats/filter/sort/convert), "
-        "JSON/XML (validate/format/analyze), "
-        "code files (explain/review/fix/optimize/run/document/test), "
-        "audio (transcribe/trim/convert/info), "
-        "video (trim/extract_audio/extract_frame/compress/transcribe/info), "
-        "archives (list/extract), "
-        "presentations (summarize/extract_text). "
-        "ALWAYS call this tool when a file has been uploaded and the user gives a command about it. "
-        "If the user's command is ambiguous, pick the most logical action for that file type."
-    ),
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {
-            "file_path": {
-                "type": "STRING",
-                "description": "Full path to the uploaded file. Leave empty to use the currently uploaded file."
-            },
-            "action": {
-                "type": "STRING",
-                "description": (
-                    "What to do with the file. Examples by type:\n"
-                    "image: describe | ocr | resize | compress | convert | info\n"
-                    "pdf: summarize | extract_text | to_word | info\n"
-                    "docx/txt: summarize | fix | reformat | translate_hint | word_count | to_bullet\n"
-                    "csv/excel: analyze | stats | filter | sort | convert | info\n"
-                    "json: validate | format | analyze | to_csv\n"
-                    "code: explain | review | fix | optimize | run | document | test\n"
-                    "audio: transcribe | trim | convert | info\n"
-                    "video: trim | extract_audio | extract_frame | compress | transcribe | info | convert\n"
-                    "archive: list | extract\n"
-                    "pptx: summarize | extract_text | analyze"
-                )
-            },
-            "instruction": {
-                "type": "STRING",
-                "description": "Free-form instruction if action doesn't cover it. E.g. 'translate this to Turkish', 'find all email addresses'"
-            },
-            "format": {
-                "type": "STRING",
-                "description": "Target format for conversion. E.g. 'mp3', 'pdf', 'csv', 'png'"
-            },
-            "width":     {"type": "INTEGER", "description": "Target width for image resize"},
-            "height":    {"type": "INTEGER", "description": "Target height for image resize"},
-            "scale":     {"type": "NUMBER",  "description": "Scale factor for image resize (e.g. 0.5)"},
-            "quality":   {"type": "INTEGER", "description": "Quality 1-100 for image/video compress"},
-            "start":     {"type": "STRING",  "description": "Start time for trim: seconds or HH:MM:SS"},
-            "end":       {"type": "STRING",  "description": "End time for trim: seconds or HH:MM:SS"},
-            "timestamp": {"type": "STRING",  "description": "Timestamp for video frame extraction HH:MM:SS"},
-            "column":    {"type": "STRING",  "description": "Column name for CSV filter/sort"},
-            "value":     {"type": "STRING",  "description": "Filter value for CSV filter"},
-            "condition": {"type": "STRING",  "description": "Filter condition: equals|contains|gt|lt"},
-            "ascending": {"type": "BOOLEAN", "description": "Sort order for CSV sort (default: true)"},
-            "save":      {"type": "BOOLEAN", "description": "Save result to file (default: true)"},
-            "destination": {"type": "STRING", "description": "Output folder for archive extract"},
-        },
-        "required": []
-    }
-},
-    {
-    "name": "shutdown_iris",
-    "description": (
-        "Shuts down the assistant completely. "
-        "Call this when the user expresses intent to end the conversation, "
-        "close the assistant, say goodbye, or stop Iris. "
-        "The user can say this in ANY language."
-    ),
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {},
-    }
-    },
-    {
-        "name": "save_memory",
-        "description": (
-            "Save an important personal fact about the user to long-term memory. "
-            "Call this silently whenever the user reveals something worth remembering: "
-            "name, age, city, job, preferences, hobbies, relationships, projects, or future plans. "
-            "Do NOT call for: weather, reminders, searches, or one-time commands. "
-            "Do NOT announce that you are saving -- just call it silently. "
-            "Values must be in English regardless of the conversation language."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "category": {
-                    "type": "STRING",
-                    "description": (
-                        "identity -- name, age, birthday, city, job, language, nationality | "
-                        "preferences -- favorite food/color/music/film/game/sport, hobbies | "
-                        "projects -- active projects, goals, things being built | "
-                        "relationships -- friends, family, partner, colleagues | "
-                        "wishes -- future plans, things to buy, travel dreams | "
-                        "notes -- habits, schedule, anything else worth remembering"
-                    )
-                },
-                "key":   {"type": "STRING", "description": "Short snake_case key (e.g. name, favorite_food, sister_name)"},
-                "value": {"type": "STRING", "description": "Concise value in English (e.g. blue, pizza, older sister)"},
-            },
-            "required": ["category", "key", "value"]
-        }
-    },
-    {
-        "name": "search_memory",
-        "description": "Search the long-term memory for facts about the user. Use this when you need to recall something you previously saved, or when the user asks 'what do you know about me?'.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "query": {"type": "STRING", "description": "Search term to match against memory keys and values"}
-            },
-            "required": ["query"]
-        }
-    },
-    {
-        "name": "forget_memory",
-        "description": "Delete a specific fact from long-term memory by key and category.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "key": {"type": "STRING", "description": "Memory key to delete (e.g. name, favorite_food)"},
-                "category": {"type": "STRING", "description": "Category: identity, preferences, projects, relationships, wishes, notes (default: notes)"}
-            },
-            "required": ["key"]
-        }
-    },
-    {
-        "name": "cmd_control",
-        "description": "Runs system commands or scripts to accomplish Windows tasks. Use this for tasks that require running commands, opening system tools, or automating Windows workflows.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "task": {"type": "STRING", "description": "Natural language description of the task to accomplish"}
-            },
-            "required": ["task"]
-        }
-    },
-    {
-        "name": "rag_search",
-        "description": "Searches the local knowledge base (indexed documents, notes, code) for information. Use when the user asks about their own files, documents, or previously saved content.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "query": {"type": "STRING", "description": "The search query"},
-                "top_k": {"type": "INTEGER", "description": "Number of results (default: 3)"}
-            },
-            "required": ["query"]
-        }
-    },
-    {
-        "name": "set_voice",
-        "description": "Changes IRIS's voice. Available voices: Puck, Charon, Kore, Fenrir, Despina, Aoede.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "voice": {"type": "STRING", "description": "Voice name: Puck, Charon, Kore, Fenrir, Despina, or Aoede"}
-            },
-            "required": ["voice"]
-        }
-    },
-    {
-        "name": "get_tool_stats",
-        "description": "Returns usage statistics for all tools -- how many times each was called, success rate, and average execution time.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {}
-        }
-    },
-    {
-        "name": "undo_last_action",
-        "description": "Undoes the last destructive action if possible. Currently supports: undo file delete, undo file rename, undo file move. Call with no arguments to undo the most recent action.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {},
-            "required": []
-        }
-    },
-    {
-        "name": "index_knowledge_base",
-        "description": "Indexes a file or folder into the local knowledge base so IRIS can search it later.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "path": {"type": "STRING", "description": "Path to file or folder to index"},
-                "pattern": {"type": "STRING", "description": "File pattern for folders e.g. *.txt,*.md (default: *.txt,*.md,*.py)"}
-            },
-            "required": ["path"]
-        }
-    },
-]
-
-# Load new tool modules (web, input, device, snapshot, audit)
-TOOL_DECLARATIONS.extend(NEW_TOOL_DECLARATIONS)
-
-# Level 4: Model router + analytics tools
-TOOL_DECLARATIONS.append({
-    "name": "classify_request",
-    "description": "Classifies a user request into a category (command, coding, vision, memory, knowledge) so IRIS can route it to the optimal model. Use this when uncertain about the nature of a request.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {
-            "text": {"type": "STRING", "description": "The user request text to classify"},
-        },
-        "required": ["text"]
-    }
-})
-TOOL_DECLARATIONS.append({
-    "name": "get_analytics_stats",
-    "description": "Returns IRIS usage analytics: total commands, total tool calls, average response time, commands today, top tools used, top errors. Use this to show the user their usage statistics.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {},
-        "required": []
-    }
-})
-
-TOOL_DECLARATIONS.append({
-    "name": "query_audit_log",
-    "description": "Search IRIS audit log by tool name, date, or keyword. Returns recent matching entries.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {
-            "tool_name": {"type": "STRING", "description": "Filter by tool name (optional)"},
-            "keyword": {"type": "STRING", "description": "Search in args/result text (optional)"},
-            "limit": {"type": "INTEGER", "description": "Max results (default: 20)"},
-        },
-        "required": []
-    }
-})
-
-# Multi-agent tool
-TOOL_DECLARATIONS.append({
-    "name": "plan_task",
-    "description": "Decompose a complex goal into sub-tasks and execute them using specialized sub-agents. Use for multi-step tasks like 'research and write a report', 'find files and process them', or complex multi-tool workflows.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {
-            "goal": {"type": "STRING", "description": "The complex goal to decompose and execute"},
-        },
-        "required": ["goal"]
-    }
-})
-TOOL_DECLARATIONS.append({
-    "name": "get_plan_status",
-    "description": "Check the status and results of a previously submitted multi-agent plan.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {
-            "plan_id": {"type": "STRING", "description": "The plan ID returned by plan_task"},
-        },
-        "required": ["plan_id"]
-    }
-})
-
-# Vision tools
-TOOL_DECLARATIONS.append({
-    "name": "locate_on_screen",
-    "description": "Find objects or text on the user's screen using AI vision. Describe what you're looking for (e.g. 'the search bar', 'a red button', 'the settings icon') and it will return coordinates if found.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {
-            "description": {"type": "STRING", "description": "What to look for on screen (e.g. 'search bar', 'submit button', 'calculator app window')"},
-        },
-        "required": ["description"]
-    }
-})
-TOOL_DECLARATIONS.append({
-    "name": "query_camera_vision",
-    "description": "Analyze the camera feed in real-time using AI vision. Describe what you want to detect (e.g. 'a person', 'a phone', 'how many fingers') and it will return detection results.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {
-            "description": {"type": "STRING", "description": "What to detect in the camera view (e.g. 'a person', 'any objects on desk', 'hand gestures')"},
-        },
-        "required": ["description"]
-    }
-})
-
-# Memory consolidation tools
-TOOL_DECLARATIONS.append({
-    "name": "consolidate_memory",
-    "description": "Summarize and consolidate old or small memory entries into compact summaries to free up space and keep long-term memory organized. Safe to call periodically.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {},
-        "required": []
-    }
-})
-TOOL_DECLARATIONS.append({
-    "name": "get_episodic_memory",
-    "description": "Retrieve summaries of recent conversation sessions so you can recall what was discussed in previous interactions. Useful when the user asks 'what did we talk about last time?'.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {},
-        "required": []
-    }
-})
-
-# Autostart tool
-TOOL_DECLARATIONS.append({
-    "name": "toggle_autostart",
-    "description": "Enable or disable IRIS starting automatically with Windows. Call with 'on' or 'off'.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {
-            "state": {"type": "STRING", "description": "'on' to enable autostart, 'off' to disable"}
-        },
-        "required": ["state"]
-    }
-})
-TOOL_DECLARATIONS.append({
-    "name": "get_autostart_status",
-    "description": "Check whether IRIS is configured to start automatically with Windows.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {},
-        "required": []
-    }
-})
-
-# Clipboard intelligence tool
-TOOL_DECLARATIONS.append({
-    "name": "get_clipboard_intelligence",
-    "description": "Analyze recent clipboard history and return categorized patterns (URLs, file paths, code snippets). Useful for understanding what the user has been copying.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {},
-        "required": []
-    }
-})
-
-# Workflow learning tool
-TOOL_DECLARATIONS.append({
-    "name": "get_workflow_patterns",
-    "description": "Analyze recent user interactions to detect recurring patterns and suggest workflow optimizations. Returns patterns like frequently used tool chains, repeated command sequences, and common intents.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {},
-        "required": []
-    }
-})
-
-# Email tool
-TOOL_DECLARATIONS.append({
-    "name": "send_email",
-    "description": "Sends an email via SMTP. Requires SMTP to be configured first. Use when the user asks to send, compose, or write an email.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {
-            "to":      {"type": "STRING", "description": "Recipient email address"},
-            "subject": {"type": "STRING", "description": "Email subject line"},
-            "body":    {"type": "STRING", "description": "Email body content"},
-            "cc":      {"type": "STRING", "description": "CC recipient email (optional)"},
-        },
-        "required": ["to", "subject", "body"]
-    }
-})
-TOOL_DECLARATIONS.append({
-    "name": "read_email",
-    "description": "Reads recent emails from the configured email account. Use when the user asks to check, read, or see their emails/inbox.",
-    "parameters": {
-        "type": "OBJECT",
-        "properties": {
-            "folder": {"type": "STRING", "description": "Folder to read from (default: INBOX)"},
-            "limit":  {"type": "INTEGER", "description": "Number of recent emails to fetch (default: 5, max: 20)"},
-        },
-        "required": []
-    }
-})
-
-# Load plugin tool declarations
-try:
-    _plugin_decls = get_plugin_tool_declarations()
-    if _plugin_decls:
-        TOOL_DECLARATIONS.extend(_plugin_decls)
-except Exception:
-    pass
-
-
 class IrisLive:
 
     def __init__(self, ui: IrisUI):
@@ -894,10 +216,28 @@ class IrisLive:
         self._current_session_id = ""
         self._vad = AudioVadService(sample_rate=SEND_SAMPLE_RATE)
         self.ui.on_text_command = self._on_text_command
+        self._init_ui_subscribers()
+
+    def _init_ui_subscribers(self):
+        def _ui_handler(et: str, data):
+            try:
+                if et == EventType.NOTIFICATION:
+                    title = (data or {}).get("title", "IRIS")
+                    msg = (data or {}).get("message", "")
+                    self.ui.notify(title, msg[:80])
+                elif et == EventType.AGENT_STATUS:
+                    state = (data or {}).get("state", "")
+                    if state and state != "turn_complete":
+                        self.ui.set_state(state)
+            except Exception:
+                pass
+        _event_bus.subscribe(EventType.NOTIFICATION, _ui_handler)
+        _event_bus.subscribe(EventType.AGENT_STATUS, _ui_handler)
 
     def _on_text_command(self, text: str):
         if not self._loop or not self.session:
             return
+        save_turn(text, "")
         asyncio.run_coroutine_threadsafe(
             self.session.send_client_content(
                 turns={"parts": [{"text": text}]},
@@ -1184,8 +524,14 @@ class IrisLive:
                 from agent.task_queue import get_queue, TaskPriority
                 priority_map = {"low": TaskPriority.LOW, "normal": TaskPriority.NORMAL, "high": TaskPriority.HIGH}
                 priority = priority_map.get(args.get("priority", "normal").lower(), TaskPriority.NORMAL)
-                task_id  = get_queue().submit(goal=args.get("goal", ""), priority=priority, speak=self.speak)
-                result   = f"Task started (ID: {task_id})."
+                goal = args.get("goal", "")
+                task_id = get_queue().submit(
+                    goal=goal, priority=priority, speak=self.speak,
+                    progress_callback=lambda s, t, m, e: self.ui.update_progress(s, t, m, e),
+                    on_complete=lambda tid, res: self.ui.complete_progress(),
+                )
+                self.ui.show_progress(goal[:40], 1)
+                result = f"Task started (ID: {task_id})."
 
             elif name == "web_search":
                 r = await loop.run_in_executor(None, lambda: web_search_action(parameters=args, player=self.ui))
@@ -1223,6 +569,59 @@ class IrisLive:
                     limit=min(int(args.get("limit", 5)), 20),
                 ))
                 result = r
+
+            elif name == "calendar_service":
+                r = await loop.run_in_executor(None, lambda: calendar_service(parameters=args))
+                result = r or "Done."
+
+            elif name == "spotify_service":
+                r = await loop.run_in_executor(None, lambda: spotify_service(parameters=args))
+                result = r or "Done."
+
+            elif name == "telegram_service":
+                r = await loop.run_in_executor(None, lambda: telegram_service(parameters=args))
+                result = r or "Done."
+
+            elif name == "database_service":
+                r = await loop.run_in_executor(None, lambda: database_service(parameters=args))
+                result = r or "Done."
+
+            elif name == "dashboard_control":
+                from dashboard import server as dashboard_server
+                act = args.get("action", "start")
+                if act == "start":
+                    result = dashboard_server.start(port=int(args.get("port", 8766)))
+                elif act == "stop":
+                    result = dashboard_server.stop()
+                else:
+                    result = f"Unknown dashboard action: {act}"
+
+            elif name == "bluetooth_devices":
+                r = await loop.run_in_executor(None, lambda: bluetooth_devices(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "export_chat":
+                from services.context_service import get_history
+                turns = get_history()
+                history = []
+                for t in turns:
+                    if t.get("user"):
+                        history.append({"role": "user", "content": t["user"]})
+                    if t.get("iris"):
+                        history.append({"role": "assistant", "content": t["iris"]})
+                export_args = dict(args)
+                if history and not export_args.get("history"):
+                    export_args["history"] = history
+                r = await loop.run_in_executor(None, lambda: export_chat(parameters=export_args))
+                result = r or "Done."
+
+            elif name == "math_solver":
+                r = await loop.run_in_executor(None, lambda: math_solver(parameters=args))
+                result = r or "Done."
+
+            elif name == "notes_app":
+                r = await loop.run_in_executor(None, lambda: notes_app(parameters=args))
+                result = r or "Done."
 
             elif name == "rag_search":
                 from services.vector_store import search
@@ -1288,7 +687,9 @@ class IrisLive:
                 if not goal:
                     result = "No goal provided."
                 else:
+                    self.ui.show_progress(goal[:40], 1)
                     r = await loop.run_in_executor(None, lambda: plan_and_execute(goal, self._simple_executor))
+                    self.ui.complete_progress()
                     result = json.dumps(r, indent=2)
 
             elif name == "get_plan_status":
@@ -1500,13 +901,11 @@ class IrisLive:
                             txt = sc.output_transcription.text.strip()
                             if txt:
                                 out_buf.append(txt)
-                                self.ui.write_incremental(f"Iris: {txt}")
 
                         if sc.input_transcription and sc.input_transcription.text:
                             txt = sc.input_transcription.text.strip()
                             if txt:
                                 in_buf.append(txt)
-                                self.ui.write_incremental(f"You: {txt}")
 
                         if sc.turn_complete:
                             full_in = " ".join(in_buf).strip()
@@ -1516,11 +915,11 @@ class IrisLive:
                             self.set_speaking(False)
 
                             if full_in:
-                                self.ui.write_incremental(f"You: {full_in}")
+                                self.ui.write_log(f"You: {full_in}")
                             in_buf = []
 
                             if full_out:
-                                self.ui.write_incremental(f"Iris: {full_out}")
+                                self.ui.write_log(f"Iris: {full_out}")
                             out_buf = []
 
                             if full_in and len(full_in) > 5:
@@ -1619,12 +1018,48 @@ class IrisLive:
 
                     self._current_session_id = log_session_start()
 
+                    from services.long_term_memory import init_activity_tracking
+                    init_activity_tracking()
+
+                    from services.session_manager import create_session
+                    from services.context_service import set_use_session_mgr
+                    set_use_session_mgr(True)
+                    create_session()
+
                     print("[IRIS] [OK] Connected. Session: " + self._current_session_id)
                     _event_bus.publish(EventType.AGENT_STARTED, {"status": "online", "session_id": self._current_session_id})
                     start_autonomous_loop(self.ui, self.ui.write_log)
                     start_ambient_watcher()
+                    try:
+                        from services.feature_flags import is_enabled
+                        if is_enabled("suggestions"):
+                            from services.suggestion_engine import start as start_suggestions
+                            start_suggestions()
+                    except Exception:
+                        pass
+                    try:
+                        from services.feature_flags import is_enabled as _feat
+                        if _feat("system_health"):
+                            from services.system_health import start as start_health
+                            from agent.task_queue import get_queue
+                            start_health()
+                            try:
+                                from services.system_health import set_queue_size_fn
+                                set_queue_size_fn(lambda: get_queue().pending_count())
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
                     self.ui.set_state("LISTENING")
                     self.ui.write_log("SYS: IRIS online.")
+                    self.speak(random.choice([
+                        "Ready when you are, Boss.",
+                        "Good to see you, Boss. What's on the agenda?",
+                        "What are we working on today, Boss?",
+                        "Hello again, Boss. I'm all set.",
+                        "Right here when you need me, Boss.",
+                        "Welcome back, Boss. Let's get to it.",
+                    ]))
                     retries = 0
                     retry_delay = 3
 
@@ -1641,6 +1076,11 @@ class IrisLive:
 
             try:
                 log_session_end(self._current_session_id, "session disconnected")
+            except Exception:
+                pass
+            try:
+                from services.session_manager import end_session
+                end_session()
             except Exception:
                 pass
             _event_bus.publish(EventType.AGENT_FINISHED, {})

@@ -22,7 +22,10 @@ logs/
 audit_logs/
 
 # User memory
-memory/long_term.json
+memory/*.json
+
+# Config backups (created by clear_user_data.bat)
+config/backup/
 
 # Environment
 .env

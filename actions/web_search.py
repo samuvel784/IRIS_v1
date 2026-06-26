@@ -114,7 +114,6 @@ def web_search(
     if player:
         player.write_log(f"[Search] {query or ', '.join(items)}")
 
-# replace: result = _gemini_search(query) block with:
     try:
         from or_client import client
         result = client.chat(
@@ -123,10 +122,11 @@ def web_search(
         )
         return result
     except Exception as e:
-        results = _ddg_search(query)
-        result  = _format_ddg(query, results)
-        return result
-    
-    except Exception as e:
-        print(f"[WebSearch] [FAIL] All backends failed: {e}")
-        return f"Search failed, sir: {e}"
+        print(f"[WebSearch] [WARN] Primary backend failed: {e} -- trying fallback")
+        try:
+            results = _ddg_search(query)
+            result  = _format_ddg(query, results)
+            return result
+        except Exception as e2:
+            print(f"[WebSearch] [FAIL] All backends failed: {e2}")
+            return f"Search failed: {e2}"

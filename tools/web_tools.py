@@ -6,6 +6,7 @@ import urllib.parse
 import urllib.request
 import hashlib
 import base64
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -95,7 +96,20 @@ def read_url(url: str) -> dict:
     return {"content": text, "url": url, "length": len(text)}
 
 
+def _load_default_timezone() -> str | None:
+    try:
+        path = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"
+        if path.exists():
+            cfg = json.loads(path.read_text(encoding="utf-8"))
+            return cfg.get("timezone")
+    except Exception:
+        pass
+    return None
+
+
 def get_current_time(timezone_name: Optional[str] = None) -> dict:
+    if not timezone_name:
+        timezone_name = _load_default_timezone()
     try:
         import zoneinfo
         if timezone_name and timezone_name in zoneinfo.available_timezones():
@@ -105,7 +119,7 @@ def get_current_time(timezone_name: Optional[str] = None) -> dict:
     except (ImportError, KeyError):
         pass
     now = datetime.now(timezone.utc)
-    return {"time": now.strftime("%H:%M:%S"), "date": now.strftime("%Y-%m-%d"), "timezone": "UTC", "utc_offset": "+0000"}
+    return {"time": now.strftime("%I:%M:%S %p"), "date": now.strftime("%A, %B %d, %Y"), "timezone": "UTC", "utc_offset": "+0000"}
 
 
 def get_weather(location: str) -> dict:

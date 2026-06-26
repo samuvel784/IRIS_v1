@@ -2,6 +2,7 @@ import json
 import re
 import sys
 import threading
+import time
 import subprocess
 import tempfile
 import os
@@ -13,6 +14,42 @@ from google.genai import types
 
 from agent.planner       import create_plan, replan
 from agent.error_handler import analyze_error, generate_fix, ErrorDecision
+
+try:
+    from services.event_bus import EventType, get_bus as _get_bus
+except Exception:
+    EventType = None
+    _get_bus = lambda: None
+
+try:
+    from core.verifier import verify, can_verify
+except Exception:
+    verify = lambda *a: {"verified": True, "method": "none"}
+    can_verify = lambda n: False
+
+try:
+    from core.capability_registry import needs_confirmation
+except Exception:
+    needs_confirmation = lambda n: False
+
+try:
+    from core.tool_discovery import discover, get_handler
+except Exception:
+    def discover(**kw): return None
+    get_handler = lambda n: None
+
+try:
+    from services.model_router import IntentEngine, IntentResult
+except Exception:
+    IntentEngine = None
+    IntentResult = None
+
+try:
+    from services.system_health import get_load_level
+except Exception:
+    get_load_level = lambda: "low"
+
+_current_intent = None
 
 
 def get_base_dir() -> Path:
@@ -166,84 +203,85 @@ def _translate_to_goal_language(content: str, goal: str) -> str:
         print(f"[Executor] [!] Translation failed: {e}")
         return content
 
+def _check_result(result: str | None, tool: str) -> str:
+    """Ensure result is a non-empty string and flag obvious errors."""
+    if not result:
+        return f"{tool} returned no result."
+    if result.startswith("ERROR:") or result.startswith("Error:") or result.startswith("error:"):
+        print(f"[Executor] [!] {tool} reported: {result[:100]}")
+    return result
+
+
+def _publish(event_type: str, data: dict):
+    bus = _get_bus()
+    if bus and EventType:
+        try:
+            bus.publish(event_type, data)
+        except Exception:
+            pass
+
+
+# Aliases: tool names that don't match their module/function names
+_TOOL_ALIASES = {
+    "send_email": lambda params: __import__("actions.email_client", fromlist=["send_email"]).send_email(
+        to=params.get("to", ""),
+        subject=params.get("subject", ""),
+        body=params.get("body", ""),
+        cc=params.get("cc", ""),
+    ),
+    "read_email": lambda params: __import__("actions.email_client", fromlist=["read_emails"]).read_emails(
+        folder=params.get("folder", "INBOX"),
+        limit=int(params.get("limit", 5)),
+    ),
+    "weather_report": lambda params: __import__("actions.weather_report", fromlist=["weather_action"]).weather_action(
+        parameters=params, player=None,
+    ),
+}
+
+
 def _call_tool(tool: str, parameters: dict, speak: Callable | None) -> str:
+    _publish(EventType.TOOL_STARTED, {"name": tool, "args": parameters})
 
-    if tool == "open_app":
-        from actions.open_app import open_app
-        return open_app(parameters=parameters, player=None) or "Done."
-
-    elif tool == "web_search":
-        from actions.web_search import web_search
-        return web_search(parameters=parameters, player=None) or "Done."
-    elif tool == "game_updater":
-        from actions.game_updater import game_updater
-        return game_updater(parameters=parameters, player=None, speak=speak) or "Done."
-    elif tool == "browser_control":
-        from actions.browser_control import browser_control
-        return browser_control(parameters=parameters, player=None) or "Done."
-
-    elif tool == "file_controller":
-        from actions.file_controller import file_controller
-        return file_controller(parameters=parameters, player=None) or "Done."
-
-    elif tool == "cmd_control":
-        from actions.cmd_control import cmd_control
-        return cmd_control(parameters=parameters, player=None) or "Done."
-
-    elif tool == "code_helper":
-        from actions.code_helper import code_helper
-        return code_helper(parameters=parameters, player=None, speak=speak) or "Done."
-
-    elif tool == "dev_agent":
-        from actions.dev_agent import dev_agent
-        return dev_agent(parameters=parameters, player=None, speak=speak) or "Done."
-
-    elif tool == "screen_process":
-        from actions.screen_processor import screen_process
-        screen_process(parameters=parameters, player=None)
-        return "Screen captured and analyzed."
-
-    elif tool == "send_message":
-        from actions.send_message import send_message
-        return send_message(parameters=parameters, player=None) or "Done."
-
-    elif tool == "reminder":
-        from actions.reminder import reminder
-        return reminder(parameters=parameters, player=None) or "Done."
-
-    elif tool == "youtube_video":
-        from actions.youtube_video import youtube_video
-        return youtube_video(parameters=parameters, player=None) or "Done."
-
-    elif tool == "weather_report":
-        from actions.weather_report import weather_action
-        return weather_action(parameters=parameters, player=None) or "Done."
-
-    elif tool == "computer_settings":
-        from actions.computer_settings import computer_settings
-        return computer_settings(parameters=parameters, player=None) or "Done."
-
-    elif tool == "desktop_control":
-        from actions.desktop import desktop_control
-        return desktop_control(parameters=parameters, player=None) or "Done."
-
-    elif tool == "computer_control":
-        from actions.computer_control import computer_control
-        return computer_control(parameters=parameters, player=None) or "Done."
-
-    elif tool == "generated_code":
+    if tool == "generated_code":
         description = parameters.get("description", "")
         if not description:
             raise ValueError("generated_code requires a 'description' parameter.")
         return _run_generated_code(description, speak=speak)
 
-    elif tool == "flight_finder":
-        from actions.flight_finder import flight_finder
-        return flight_finder(parameters=parameters, player=None, speak=speak) or "Done."
+    if tool in _TOOL_ALIASES:
+        try:
+            return _check_result(_TOOL_ALIASES[tool](parameters), tool)
+        except Exception as e:
+            return f"ERROR: {tool} failed: {e}"
 
-    else:
-        print(f"[Executor] [!] Unknown tool '{tool}' -- falling back to generated_code")
-        return _run_generated_code(f"Accomplish this task: {parameters}", speak=speak)
+    handler = get_handler(tool)
+    if handler:
+        try:
+            result = handler(parameters)
+            return _check_result(result, tool)
+        except TypeError:
+            try:
+                result = handler(parameters=parameters, player=None, speak=speak)
+                return _check_result(result, tool)
+            except TypeError:
+                try:
+                    result = handler(parameters=parameters, player=None)
+                    return _check_result(result, tool)
+                except Exception as e2:
+                    return f"ERROR: {tool} failed: {e2}"
+        except Exception as e:
+            return f"ERROR: {tool} failed: {e}"
+
+    discover()
+    handler = get_handler(tool)
+    if handler:
+        try:
+            return _check_result(handler(parameters), tool)
+        except Exception as e:
+            return f"ERROR: {tool} failed: {e}"
+
+    print(f"[Executor] [!] Unknown tool '{tool}' -- cannot execute")
+    return f"ERROR: Unknown tool '{tool}' in plan. Cannot execute this step."
 
 class AgentExecutor:
 
@@ -251,14 +289,42 @@ class AgentExecutor:
 
     def execute(
         self,
-        goal:        str,
-        speak:       Callable | None        = None,
-        cancel_flag: threading.Event | None = None,
+        goal:              str,
+        speak:             Callable | None        = None,
+        cancel_flag:       threading.Event | None = None,
+        progress_callback: Callable | None        = None,
     ) -> str:
+        discover()
+
+        intent = None
+        if IntentEngine:
+            intent = IntentEngine.resolve(goal)
+            load = get_load_level()
+            if load == "high" and intent.requires_llm and intent.confidence >= 0.85:
+                intent.routing = "direct_tool"
+                intent.requires_llm = False
+
+        global _current_intent
+        _current_intent = intent
+
+        if intent and intent.routing == "fast_command":
+            try:
+                from services.command_registry import resolve as cmd_resolve
+                ok, cmd_result, _ = cmd_resolve(goal)
+                if ok:
+                    _publish(EventType.TASK_COMPLETED, {"goal": goal[:100], "routing": "fast_command"})
+                    return str(cmd_result)
+            except Exception:
+                pass
+
         replan_attempts = 0
         completed_steps = []
         step_results    = {} 
         plan            = create_plan(goal)
+
+        if progress_callback:
+            steps_tmp = plan.get("steps", [])
+            progress_callback(0, len(steps_tmp), "Planning...", 0)
 
         while True:
             steps = plan.get("steps", [])
@@ -271,8 +337,9 @@ class AgentExecutor:
             success      = True
             failed_step  = None
             failed_error = ""
+            step_times   = []
 
-            for step in steps:
+            for i, step in enumerate(steps):
                 if cancel_flag and cancel_flag.is_set():
                     if speak: speak("Task cancelled, Boss.")
                     return "Task cancelled."
@@ -284,21 +351,59 @@ class AgentExecutor:
 
                 params = _inject_context(params, tool, step_results, goal=goal)
 
+                avg_time = (sum(step_times) / len(step_times)) if step_times else 0
+                if progress_callback:
+                    progress_callback(i + 1, len(steps), desc[:50], avg_time)
+
                 attempt = 1
                 step_ok = False
+
+                if needs_confirmation(tool):
+                    destructive_actions = {"delete", "shutdown", "restart", "disconnect"}
+                    action = params.get("action", "")
+                    if action in destructive_actions:
+                        print(f"[Executor] [!] {tool} ({action}) requires confirmation -- skipping")
+                        _publish(EventType.TOOL_STARTED, {"name": tool, "args": params})
+                        _publish(EventType.TOOL_FAILED, {"name": tool, "reason": "Confirmation required", "action": action})
+                        step_results[step_num] = f"ERROR: {tool} ({action}) blocked — confirmation required."
+                        completed_steps.append(step)
+                        step_ok = True
+                        break
 
                 while attempt <= 3:
                     if cancel_flag and cancel_flag.is_set():
                         break
                     try:
+                        step_start = time.time()
                         result = _call_tool(tool, params, speak)
-                        step_results[step_num] = result 
+                        step_times.append(time.time() - step_start)
+                        step_results[step_num] = result
                         completed_steps.append(step)
                         step_ok = True
+                        if can_verify(tool):
+                            ver = verify(tool, result, params)
+                            _publish(EventType.VERIFICATION_COMPLETED, {"tool": tool, **ver})
+                        duration_ms = int((time.time() - step_start) * 1000)
+                        _publish(EventType.TOOL_COMPLETED, {
+                            "name": tool, "result": result[:200] if result else "",
+                            "duration_ms": duration_ms, "status": "completed",
+                            "intent": _current_intent.original_text[:100] if _current_intent else "",
+                        })
+                        try:
+                            from services.system_health import record_latency
+                            record_latency(duration_ms)
+                        except Exception:
+                            pass
                         break
 
                     except Exception as e:
                         error_msg = str(e)
+                        duration_ms = int((time.time() - step_start) * 1000)
+                        _publish(EventType.TOOL_FAILED, {
+                            "name": tool, "error": error_msg, "attempt": attempt,
+                            "duration_ms": duration_ms, "status": "failed",
+                            "intent": _current_intent.original_text[:100] if _current_intent else "",
+                        })
                         print(f"[Executor] [FAIL] Step {step_num} attempt {attempt} failed: {error_msg}")
 
                         recovery = analyze_error(step, error_msg, attempt=attempt)
@@ -355,6 +460,9 @@ class AgentExecutor:
                     break
 
             if success:
+                avg_time = (sum(step_times) / len(step_times)) if step_times else 0
+                if progress_callback:
+                    progress_callback(len(steps), len(steps), "Generating report...", avg_time)
                 return self._summarize(goal, completed_steps, speak)
 
             if replan_attempts >= self.MAX_REPLAN_ATTEMPTS:

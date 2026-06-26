@@ -1,0 +1,18 @@
+{
+    "version": 1,
+    "created": "2026-06-26",
+    "updated": "2026-06-26",
+    "data": {
+        "name": "Coding",
+        "apps": ["Code", "Windows Terminal", "Chrome"],
+        "settings": {
+            "volume": 20,
+            "brightness": 60,
+            "power_mode": "high_performance"
+        },
+        "commands": [
+            "open vs code",
+            "open terminal"
+        ]
+    }
+}

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "updated": "2026-06-26T21:00:52.043630",
+  "data": {
+    "intent_engine": true,
+    "suggestions": true,
+    "workspace_engine": true,
+    "automation": false,
+    "drivers": false,
+    "execution_timeline": true,
+    "capability_scoring": true,
+    "system_health": true
+  }
+}

@@ -24,8 +24,9 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QApplication, QFileDialog, QGraphicsDropShadowEffect, QHBoxLayout,
     QLabel, QLineEdit, QMainWindow, QMenu, QPlainTextEdit,
-    QProgressBar, QPushButton, QSizePolicy, QSystemTrayIcon,
-    QTextBrowser, QVBoxLayout, QWidget, QFrame,
+    QListWidget, QListWidgetItem, QProgressBar, QPushButton,
+    QSizePolicy, QSystemTrayIcon, QTextBrowser, QVBoxLayout,
+    QWidget, QFrame,
 )
 
 
@@ -700,39 +701,111 @@ class SystemVitalsPanel(QWidget):
 
 
 class ProgressPanel(QWidget):
+    _dismissed = pyqtSignal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedWidth(260)
-        self.setFixedHeight(50)
-        self.setStyleSheet("background: rgba(0, 6, 16, 160); border: 1px solid rgba(0, 212, 255, 60); border-radius: 8px;")
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 4, 8, 4)
-        self.label = QLabel("No active tasks")
-        self.label.setStyleSheet("color: #00d4ff; font: 9pt 'Segoe UI'; background: transparent;")
-        self.progress = QProgressBar()
-        self.progress.setFixedHeight(10)
-        self.progress.setFixedWidth(80)
-        self.progress.setTextVisible(False)
-        self.progress.setRange(0, 100)
-        self.progress.setStyleSheet(
-            "QProgressBar {background: #1a1a2e; border: 1px solid #00d4ff; border-radius: 4px;}"
-            "QProgressBar::chunk {background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00d4ff, stop:1 #0099cc); border-radius: 3px;}"
+        self.setFixedHeight(110)
+        self.setStyleSheet("background: rgba(0, 6, 16, 180); border: 1px solid rgba(0, 212, 255, 80); border-radius: 8px;")
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 4, 8, 6)
+        layout.setSpacing(2)
+
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        self.task_label = QLabel("Task")
+        self.task_label.setStyleSheet("color: #00d4ff; font: bold 9pt 'Segoe UI'; background: transparent;")
+        self.close_btn = QPushButton("×")
+        self.close_btn.setFixedSize(18, 18)
+        self.close_btn.setStyleSheet(
+            "QPushButton {background: rgba(255,50,50,40); border: none; border-radius: 9px; "
+            "color: #ff5555; font: bold 12pt 'Segoe UI';}"
+            "QPushButton:hover {background: rgba(255,50,50,120); color: white;}"
         )
-        self.progress.hide()
-        layout.addWidget(self.label, stretch=1)
+        self.close_btn.clicked.connect(self._on_dismiss)
+        top_row.addWidget(self.task_label, stretch=1)
+        top_row.addWidget(self.close_btn)
+        layout.addLayout(top_row)
+
+        self.progress = QProgressBar()
+        self.progress.setFixedHeight(14)
+        self.progress.setTextVisible(True)
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setStyleSheet(
+            "QProgressBar {background: #0a0a1a; border: 1px solid #00d4ff; border-radius: 4px; "
+            "color: white; font: 8pt 'Segoe UI'; text-align: center;}"
+            "QProgressBar::chunk {background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+            "stop:0 #00d4ff, stop:1 #0099cc); border-radius: 3px;}"
+        )
         layout.addWidget(self.progress)
+
+        self.step_label = QLabel("")
+        self.step_label.setStyleSheet("color: #88ccff; font: 8pt 'Segoe UI'; background: transparent;")
+        self.step_label.setWordWrap(True)
+        layout.addWidget(self.step_label)
+
+        self.eta_label = QLabel("")
+        self.eta_label.setStyleSheet("color: #66aadd; font: 8pt 'Segoe UI'; background: transparent;")
+        layout.addWidget(self.eta_label)
+
+        self._total_steps = 0
+        self._auto_hide_timer = None
         self.hide()
 
-    def update_progress(self, plan_id: str, done: int, total: int, current_step: str):
-        self.label.setText(f"{current_step} [{done}/{total}]")
-        if total > 0:
-            self.progress.setValue(int(done / total * 100))
-            self.progress.show()
+    def _on_dismiss(self):
+        self._dismissed.emit()
+        self.clear_progress()
+
+    def show_task(self, task_name: str, total_steps: int):
+        self._total_steps = total_steps
+        self.task_label.setText(task_name[:40])
+        self.progress.setValue(0)
+        self.step_label.setText(f"Step 1 of {total_steps} — Starting...")
+        self.eta_label.setText("")
         self.show()
 
+    def update_step(self, step: int, message: str = "", elapsed_secs: float = 0, total: int = 0):
+        if total > 0:
+            self._total_steps = total
+        pct = int(step / self._total_steps * 100) if self._total_steps > 0 else 0
+        self.progress.setValue(pct)
+        step_str = f"Step {step} of {self._total_steps}"
+        if message:
+            step_str += f" — {message[:50]}"
+        self.step_label.setText(step_str)
+
+        if elapsed_secs > 0:
+            remaining = elapsed_secs * (self._total_steps - step)
+            if remaining >= 60:
+                self.eta_label.setText(f"~{int(remaining//60)}m {int(remaining%60)}s remaining")
+            else:
+                self.eta_label.setText(f"~{int(remaining)}s remaining")
+        else:
+            self.eta_label.setText("")
+
+    def set_completed(self):
+        self.progress.setValue(100)
+        self.step_label.setText("Done!")
+        self.eta_label.setText("")
+        self._auto_hide_timer = self.startTimer(3000)
+
+    def timerEvent(self, event):
+        self.killTimer(event.timerId())
+        self._auto_hide_timer = None
+        self.clear_progress()
+
     def clear_progress(self):
-        self.label.setText("No active tasks")
-        self.progress.hide()
+        if self._auto_hide_timer:
+            self.killTimer(self._auto_hide_timer)
+            self._auto_hide_timer = None
+        self.task_label.setText("Task")
+        self.progress.setValue(0)
+        self.step_label.setText("")
+        self.eta_label.setText("")
+        self._total_steps = 0
         self.hide()
 
 
@@ -1168,6 +1241,7 @@ class MainWindow(QMainWindow):
     _state_sig       = pyqtSignal(str)
     _audit_sig       = pyqtSignal(str)
     _notify_sig      = pyqtSignal(str, str, int)
+    _progress_sig    = pyqtSignal(str, int, int, str, float)
 
     def __init__(self):
         super().__init__()
@@ -1288,10 +1362,36 @@ class MainWindow(QMainWindow):
         right_col = QVBoxLayout()
         right_col.setContentsMargins(0, 4, 4, 0)
         right_col.setSpacing(4)
+
+        self._session_list = QListWidget()
+        self._session_list.setFixedWidth(260)
+        self._session_list.setMaximumHeight(120)
+        self._session_list.setStyleSheet(f"""
+            QListWidget {{
+                background: rgba(0, 6, 16, 180);
+                border: 1px solid rgba(0, 191, 255, 60);
+                border-radius: 6px;
+                color: {C.TEXT_MED};
+                font-size: 11px;
+                padding: 4px;
+            }}
+            QListWidget::item {{
+                padding: 3px 6px;
+                border-bottom: 1px solid rgba(255,255,255,10);
+            }}
+            QListWidget::item:selected {{
+                background: rgba(0, 191, 255, 40);
+                color: #00BFFF;
+            }}
+        """)
+        self._session_list.itemClicked.connect(self._on_session_clicked)
+        right_col.addWidget(self._session_list, alignment=Qt.AlignmentFlag.AlignTop)
+
         right_col.addWidget(self._mini_chat, alignment=Qt.AlignmentFlag.AlignTop)
         self._progress_panel = ProgressPanel()
         right_col.addWidget(self._progress_panel, alignment=Qt.AlignmentFlag.AlignTop)
         right_col.addWidget(self._audit_widget, alignment=Qt.AlignmentFlag.AlignTop)
+
         right_col.addStretch(1)
 
         center_row.addLayout(right_col)
@@ -1323,6 +1423,7 @@ class MainWindow(QMainWindow):
         self._state_sig.connect(self._apply_state)
         self._log_sig.connect(self._update_mini_chat)
         self._audit_sig.connect(self._update_audit)
+        self._progress_sig.connect(self._apply_progress)
 
         # Setup overlay
         self._overlay: SetupOverlay | None = None
@@ -1535,6 +1636,18 @@ class MainWindow(QMainWindow):
                 self._audit_widget.verticalScrollBar().maximum()
             )
 
+    def _apply_progress(self, action: str, step: int, total: int, message: str, elapsed: float):
+        if not hasattr(self, '_progress_panel'):
+            return
+        if action == "show":
+            self._progress_panel.show_task(message, total)
+        elif action == "update":
+            self._progress_panel.update_step(step, message, elapsed, total)
+        elif action == "complete":
+            self._progress_panel.set_completed()
+        elif action == "dismiss":
+            self._progress_panel.clear_progress()
+
     def _apply_state(self, state: str):
         self.reactor.state = state
         self.reactor.speaking = (state == "SPEAKING")
@@ -1608,30 +1721,59 @@ class MainWindow(QMainWindow):
                     return
         self.write_log(text)
 
-    def _load_history_cache(self):
-        if not self._history_cache_loaded:
+    def _load_history_cache(self, date_str: str = None):
+        if not self._history_cache_loaded or date_str:
             try:
-                from services.context_service import get_history
-                self._history_cache = get_history()
+                if date_str:
+                    from services.session_manager import load_day
+                    sessions = load_day(date_str)
+                    turns = []
+                    for s in sessions:
+                        turns.extend(s.get("turns", []))
+                    self._history_cache = turns
+                else:
+                    from services.context_service import get_history
+                    self._history_cache = get_history()
+                self._log_buffer.clear()
+                for turn in self._history_cache:
+                    if turn.get("user"):
+                        self._log_buffer.append(f"You: {turn['user']}")
+                    if turn.get("iris"):
+                        self._log_buffer.append(f"Iris: {turn['iris']}")
+                if not date_str:
+                    self._refresh_session_list()
             except Exception:
                 self._history_cache = []
             self._history_cache_loaded = True
+
+    def _refresh_session_list(self):
+        try:
+            from services.session_manager import list_days
+            days = list_days()
+            self._session_list.clear()
+            for date_str, count in days:
+                label = f"{date_str}  ({count} turns)"
+                item = QListWidgetItem(label)
+                item.setData(Qt.ItemDataRole.UserRole, date_str)
+                self._session_list.addItem(item)
+        except Exception:
+            pass
+
+    def _on_session_clicked(self, item: QListWidgetItem):
+        date_str = item.data(Qt.ItemDataRole.UserRole)
+        if not date_str:
+            return
+        self._load_history_cache(date_str)
+        self._update_mini_chat("")
+        self.write_log(f"SYS: Loaded session {date_str}")
 
     def _update_mini_chat(self, _unused: str):
         if self._log_visible and self._log_widget:
             lines = "\n".join(list(self._log_buffer)[-30:])
             self._log_widget.setText(lines)
         self._load_history_cache()
-        chat_lines = []
-        for turn in self._history_cache:
-            if turn.get("user"):
-                chat_lines.append(f"You: {turn['user']}")
-            if turn.get("iris"):
-                chat_lines.append(f"Iris: {turn['iris']}")
-        for l in self._log_buffer:
-            if l.startswith(("You:", "Iris:")):
-                chat_lines.append(l)
-        lines = [self._format_chat_html(l) for l in chat_lines[-50:]]
+        chat_lines = list(self._log_buffer)[-50:]
+        lines = [self._format_chat_html(l) for l in chat_lines]
         self._mini_chat.setHtml("<br>".join(lines))
         self._mini_chat.verticalScrollBar().setValue(
             self._mini_chat.verticalScrollBar().maximum()
@@ -1643,7 +1785,8 @@ class MainWindow(QMainWindow):
         if text.startswith("You:"):
             return f"<span style='color:#00BFFF'><b>You:</b>{self._escape(text[4:])}</span>"
         if text.startswith("Iris:"):
-            return f"<span style='color:#D0EEFF'><b>Iris:</b>{self._escape(text[5:])}</span>"
+            body = self._md_to_html(text[5:])
+            return f"<div style='color:#D0EEFF'><b>Iris:</b>{body}</div>"
         if text.startswith("ERR:"):
             return f"<span style='color:#FF3355'>{self._escape(text)}</span>"
         if text.startswith("FILE:"):
@@ -1655,6 +1798,88 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _escape(text: str) -> str:
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    @staticmethod
+    def _md_to_html(text: str) -> str:
+        import re
+        placeholders = {}
+        counter = [0]
+
+        def save(html):
+            key = f"\x00MD{counter[0]}\x00"
+            placeholders[key] = html
+            counter[0] += 1
+            return key
+
+        lines = text.split("\n")
+        for i, line in enumerate(lines):
+            m = re.match(r"^(#{2,4})\s+(.*)", line)
+            if m:
+                level = min(len(m.group(1)), 4)
+                size = {2: "14px", 3: "13px", 4: "12px"}.get(level, "12px")
+                lines[i] = save(
+                    f"<h{level} style='margin:6px 0 2px 0; font-size:{size}; "
+                    f"color:#66ddff; font-weight:bold'>{m.group(2)}</h{level}>"
+                )
+        text = "\n".join(lines)
+
+        text = re.sub(r"\*\*(.+?)\*\*", lambda m: save(f"<b>{m.group(1)}</b>"), text)
+        text = re.sub(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", lambda m: save(f"<i>{m.group(1)}</i>"), text)
+        text = re.sub(r"__(.+?)__", lambda m: save(f"<u>{m.group(1)}</u>"), text)
+        text = re.sub(
+            r"(?<=\s)`(.+?)`(?=\s|[.,!?]|$)",
+            lambda m: save(
+                f"<code style='background:#1a2a3a; padding:0 4px; "
+                f"border-radius:3px; color:#aaddff'>{m.group(1)}</code>"
+            ),
+            text,
+        )
+
+        text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+        for key, html in placeholders.items():
+            text = text.replace(key, html)
+
+        lines = text.split("\n")
+        result = []
+        in_bullet = False
+        in_numbered = False
+        for line in lines:
+            bullet_m = re.match(r"^\s*[-*]\s+(.*)", line)
+            number_m = re.match(r"^\s*\d+[.)]\s+(.*)", line)
+            if bullet_m and not re.match(r"^\s*[-*]\s+$", line):
+                if in_numbered:
+                    result.append("</ol>")
+                    in_numbered = False
+                if not in_bullet:
+                    result.append("<ul style='margin:2px 0; padding-left:20px;'>")
+                    in_bullet = True
+                result.append(f"<li style='margin:1px 0'>{bullet_m.group(1)}</li>")
+            elif number_m and not re.match(r"^\s*\d+[.)]\s+$", line):
+                if in_bullet:
+                    result.append("</ul>")
+                    in_bullet = False
+                if not in_numbered:
+                    result.append("<ol style='margin:2px 0; padding-left:20px;'>")
+                    in_numbered = True
+                result.append(f"<li style='margin:1px 0'>{number_m.group(1)}</li>")
+            else:
+                if in_bullet:
+                    result.append("</ul>")
+                    in_bullet = False
+                if in_numbered:
+                    result.append("</ol>")
+                    in_numbered = False
+                result.append(line)
+        if in_bullet:
+            result.append("</ul>")
+        if in_numbered:
+            result.append("</ol>")
+        text = "\n".join(result)
+
+        text = re.sub(r"\n{2,}", "<br><br>", text)
+        text = re.sub(r"\n", "<br>", text)
+        return text
 
     def _check_config(self) -> bool:
         from services.secure_config import load_config
@@ -1747,13 +1972,17 @@ class IrisUI:
         while not self._win._ready:
             time.sleep(0.1)
 
-    def update_progress(self, plan_id: str, done: int, total: int, current_step: str):
-        if hasattr(self._win, '_progress_panel'):
-            self._win._progress_panel.update_progress(plan_id, done, total, current_step)
+    def show_progress(self, task_name: str, total_steps: int):
+        self._win._progress_sig.emit("show", 0, total_steps, task_name, 0)
 
-    def clear_progress(self):
-        if hasattr(self._win, '_progress_panel'):
-            self._win._progress_panel.clear_progress()
+    def update_progress(self, step: int, total: int, message: str, elapsed_secs: float = 0):
+        self._win._progress_sig.emit("update", step, total, message, elapsed_secs)
+
+    def complete_progress(self):
+        self._win._progress_sig.emit("complete", 0, 0, "", 0)
+
+    def dismiss_progress(self):
+        self._win._progress_sig.emit("dismiss", 0, 0, "", 0)
 
     def push_audit(self, text: str):
         self._win._audit_sig.emit(text)

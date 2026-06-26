@@ -1,28 +1,51 @@
+import json
 import numpy as np
 from scipy import signal
 import threading
+from pathlib import Path
+
+
+def _load_noise_config() -> str:
+    try:
+        p = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"
+        if p.exists():
+            cfg = json.loads(p.read_text(encoding="utf-8"))
+            return cfg.get("noise_reduction", "light")
+    except Exception:
+        pass
+    return "light"
 
 
 class AudioVadService:
-    """Energy-based VAD with noise reduction and clarity gate."""
+    """Energy-based VAD with adaptive thresholds, noise gate, and bandpass filter."""
 
     def __init__(self, sample_rate: int = 16000):
         self.sample_rate = sample_rate
         self.chunk_duration_s = 1024 / sample_rate
+        self._mode = _load_noise_config()
 
-        # VAD thresholds (tune for environment)
+        # VAD thresholds (base values — dynamically adjusted via noise floor)
         self.speech_rms_threshold = 350
         self.silence_rms_threshold = 180
-        self.speech_frames_needed = max(1, int(0.200 / self.chunk_duration_s))  # ~200ms
-        self.silence_frames_needed = max(1, int(0.600 / self.chunk_duration_s))  # ~600ms
-        self.min_speech_frames = max(1, int(0.250 / self.chunk_duration_s))  # reject <250ms
 
-        # Adaptive threshold
+        # Frame requirements based on noise reduction mode
+        mode_params = {
+            "off": {"activate_ms": 200, "hangover_ms": 600, "min_ms": 250},
+            "light": {"activate_ms": 250, "hangover_ms": 600, "min_ms": 250},
+            "medium": {"activate_ms": 350, "hangover_ms": 800, "min_ms": 300},
+            "aggressive": {"activate_ms": 500, "hangover_ms": 1000, "min_ms": 400},
+        }
+        params = mode_params.get(self._mode, mode_params["light"])
+        self.speech_frames_needed = max(1, int(params["activate_ms"] / 1000 / self.chunk_duration_s))
+        self.silence_frames_needed = max(1, int(params["hangover_ms"] / 1000 / self.chunk_duration_s))
+        self.min_speech_frames = max(1, int(params["min_ms"] / 1000 / self.chunk_duration_s))
+
+        # Adaptive threshold state
         self._noise_floor = 0
         self._noise_samples = []
         self._noise_lock = threading.Lock()
 
-        # State
+        # State machine
         self._state = "idle"
         self._speech_count = 0
         self._silence_count = 0
@@ -30,9 +53,20 @@ class AudioVadService:
         self._speech_ended_flag = False
         self._clear_flag = False
 
-        # High-pass filter (remove fan/AC rumble below 80Hz)
+        # Bandpass filter: 80Hz – 4000Hz (preserves speech, cuts rumble + hiss)
         nyquist = sample_rate / 2
-        self._b, self._a = signal.butter(4, 80 / nyquist, btype="high")
+        self._bp_b, self._bp_a = signal.butter(4, [80 / nyquist, 4000 / nyquist], btype="band")
+
+    def _get_dynamic_thresholds(self) -> tuple[float, float]:
+        with self._noise_lock:
+            floor = self._noise_floor
+        if floor > 0:
+            speech = max(self.speech_rms_threshold, floor * 2.5)
+            silence = max(self.silence_rms_threshold, floor * 1.5)
+        else:
+            speech = self.speech_rms_threshold
+            silence = self.silence_rms_threshold
+        return speech, silence
 
     def reset(self):
         self._state = "idle"
@@ -45,8 +79,14 @@ class AudioVadService:
     def _rms(self, data: np.ndarray) -> float:
         return float(np.sqrt(np.mean(data.astype(np.float64) ** 2)))
 
-    def _highpass(self, data: np.ndarray) -> np.ndarray:
-        return signal.filtfilt(self._b, self._a, data).astype(np.int16)
+    def _bandpass(self, data: np.ndarray) -> np.ndarray:
+        return signal.filtfilt(self._bp_b, self._bp_a, data).astype(np.int16)
+
+    def _noise_gate(self, data: np.ndarray, threshold: float) -> np.ndarray:
+        gated = data.copy()
+        mask = np.abs(gated.astype(np.int32)) < threshold
+        gated[mask] = (gated[mask].astype(np.float64) * 0.3).astype(np.int16)
+        return gated
 
     def speech_ended(self) -> bool:
         val = self._speech_ended_flag
@@ -70,20 +110,21 @@ class AudioVadService:
             self._noise_floor = float(np.median(self._noise_samples)) * 1.5
 
     def process_chunk(self, audio_bytes: bytes) -> dict:
-        """Process one audio chunk through VAD + noise reduction.
-        Returns dict with keys:
-          send       - whether to send this chunk to Gemini
-          audio      - processed audio bytes (noise-reduced)
-          state      - current VAD state
-        """
         data = np.frombuffer(audio_bytes, dtype=np.int16).copy()
-        rms = self._rms(data)
 
-        filtered = self._highpass(data)
+        filtered = self._bandpass(data)
+
+        speech_th, silence_th = self._get_dynamic_thresholds()
+
+        if self._mode != "off" and self._noise_floor > 0:
+            gate_th = int(self._noise_floor * 1.2)
+            filtered = self._noise_gate(filtered, gate_th)
+
         processed_bytes = filtered.tobytes()
 
-        is_speech = rms > self.speech_rms_threshold
-        is_silence = rms < self.silence_rms_threshold
+        rms = self._rms(filtered)
+        is_speech = rms > speech_th
+        is_silence = rms < silence_th
 
         if self._state == "idle":
             if is_speech:

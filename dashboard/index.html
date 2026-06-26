@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IRIS Dashboard</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Segoe UI',system-ui,sans-serif;background:#0a0a0f;color:#e0e0e0;height:100vh;display:flex}
+  #sidebar{width:280px;background:#12121a;border-right:1px solid #2a2a3a;padding:20px;display:flex;flex-direction:column;overflow-y:auto}
+  #sidebar h1{font-size:18px;color:#00d4ff;letter-spacing:4px;margin-bottom:4px}
+  #sidebar .sub{font-size:11px;color:#555;margin-bottom:16px}
+  .stat-card{background:#1a1a2a;border:1px solid #2a2a3a;border-radius:8px;padding:12px;margin-bottom:8px}
+  .stat-card .label{font-size:11px;color:#888;margin-bottom:4px}
+  .stat-bar{height:6px;background:#2a2a3a;border-radius:3px;overflow:hidden}
+  .stat-bar .fill{height:100%;border-radius:3px;transition:width 1s ease}
+  .stat-card .val{font-size:13px;margin-top:4px;text-align:right}
+  #quick-actions{display:flex;flex-direction:column;gap:4px;margin-top:8px}
+  #quick-actions button{background:#1a1a2a;border:1px solid #2a2a3a;color:#ccc;padding:7px 10px;border-radius:6px;cursor:pointer;font-size:12px;text-align:left;transition:all .15s}
+  #quick-actions button:hover{background:#2a2a3a;border-color:#00d4ff66;color:#fff}
+  .badge{display:inline-block;background:#00d4ff22;color:#00d4ff;font-size:10px;padding:1px 6px;border-radius:4px;margin-left:6px}
+  #main{flex:1;display:flex;flex-direction:column}
+  #tabs{display:flex;border-bottom:1px solid #2a2a3a;background:#0e0e16;padding:0 16px}
+  #tabs button{background:none;border:none;color:#666;padding:10px 16px;cursor:pointer;font-size:13px;border-bottom:2px solid transparent}
+  #tabs button.active{color:#00d4ff;border-bottom-color:#00d4ff}
+  #tabs button:hover{color:#ccc}
+  .tab-content{flex:1;display:none;flex-direction:column}
+  .tab-content.active{display:flex}
+  #messages{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:8px}
+  .msg{max-width:80%;padding:8px 12px;border-radius:10px;font-size:13px;line-height:1.5}
+  .msg.user{align-self:flex-end;background:#00d4ff22;border:1px solid #00d4ff44;color:#c8f0ff}
+  .msg.iris{align-self:flex-start;background:#1a1a2a;border:1px solid #2a2a3a;color:#e0e0e0}
+  .msg.system{align-self:center;background:#2a2a1a;border:1px solid #88883344;color:#ccb;font-size:11px;padding:4px 10px}
+  .msg .ts{font-size:10px;color:#555;margin-top:3px}
+  #input-area{border-top:1px solid #2a2a3a;padding:12px 16px;display:flex;gap:8px}
+  #input-area input{flex:1;background:#12121a;border:1px solid #2a2a3a;color:#e0e0e0;padding:8px 12px;border-radius:6px;font-size:13px;outline:none}
+  #input-area input:focus{border-color:#00d4ff66}
+  #input-area button{background:#00d4ff;color:#000;border:none;padding:8px 16px;border-radius:6px;font-size:13px;cursor:pointer;font-weight:600}
+  #input-area button:hover{background:#00e5ff}
+  #settings-panel{padding:20px;overflow-y:auto}
+  .setting-group{margin-bottom:20px}
+  .setting-group h3{font-size:14px;color:#00d4ff;margin-bottom:8px}
+  .setting-group label{display:block;font-size:12px;color:#aaa;margin-bottom:4px}
+  .setting-group input,.setting-group select{width:100%;background:#1a1a2a;border:1px solid #2a2a3a;color:#e0e0e0;padding:6px 10px;border-radius:4px;font-size:12px;margin-bottom:8px}
+  .setting-group button{background:#1a1a2a;border:1px solid #2a2a3a;color:#ccc;padding:6px 12px;border-radius:4px;cursor:pointer;font-size:12px;margin-right:6px}
+  .setting-group button.primary{background:#00d4ff;color:#000;border:none}
+  .setting-group button:hover{opacity:.85}
+  #status-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:#555;vertical-align:middle}
+  #status-dot.online{background:#00ff88;box-shadow:0 0 8px #00ff8844}
+  #status-dot.offline{background:#ff4444}
+  @media(max-width:768px){body{flex-direction:column}#sidebar{width:100%;height:auto;max-height:200px;border-right:none;border-bottom:1px solid #2a2a3a}#main{height:calc(100vh - 200px)}}
+</style>
+</head>
+<body>
+<div id="sidebar">
+  <h1>I R I S</h1>
+  <div class="sub"><span id="status-dot" class="offline"></span><span id="status-text">Disconnected</span></div>
+  <div class="stat-card">
+    <div class="label">CPU</div>
+    <div class="stat-bar"><div class="fill" id="cpu-bar" style="width:0%;background:#00d4ff"></div></div>
+    <div class="val" id="cpu-val">0%</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">RAM <span id="ram-total"></span></div>
+    <div class="stat-bar"><div class="fill" id="ram-bar" style="width:0%;background:#00ff88"></div></div>
+    <div class="val" id="ram-val">0%</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Disk</div>
+    <div class="stat-bar"><div class="fill" id="disk-bar" style="width:0%;background:#ffaa00"></div></div>
+    <div class="val" id="disk-val">0%</div>
+  </div>
+  <div id="quick-actions">
+    <button onclick="wsSend('/spotify play')"><span class="badge">Spotify</span> Play</button>
+    <button onclick="wsSend('/spotify pause')"><span class="badge">Spotify</span> Pause</button>
+    <button onclick="wsSend('/spotify next')"><span class="badge">Spotify</span> Next</button>
+    <button onclick="wsSend('/calendar')"><span class="badge">Calendar</span> My Events</button>
+    <button onclick="wsSend('/bluetooth list')"><span class="badge">Bluetooth</span> List Devices</button>
+    <button onclick="wsSend('/system')"><span class="badge">System</span> Stats</button>
+    <button onclick="wsSend('/status')"><span class="badge">Status</span> Dashboard Info</button>
+  </div>
+</div>
+<div id="main">
+  <div id="tabs">
+    <button class="active" data-tab="chat">Chat</button>
+    <button data-tab="sessions">Sessions</button>
+    <button data-tab="settings">Settings</button>
+  </div>
+  <div id="tab-chat" class="tab-content active">
+    <div id="messages">
+      <div class="msg iris">Connected to IRIS Dashboard.<span class="ts">Just now</span></div>
+    </div>
+    <div id="input-area">
+      <input type="text" id="input" placeholder="Message IRIS..." autofocus>
+      <button onclick="sendMsg()">Send</button>
+    </div>
+  </div>
+  <div id="tab-sessions" class="tab-content">
+    <div id="sessions-panel" style="padding:16px;overflow-y:auto;flex:1">
+      <p style="color:#888;font-size:12px;margin-bottom:12px">Click a day to load its conversations</p>
+      <div id="sessions-list"></div>
+    </div>
+  </div>
+  <div id="tab-settings" class="tab-content">
+    <div id="settings-panel">
+      <div class="setting-group">
+        <h3>Connection</h3>
+        <label>Dashboard Port</label>
+        <input type="number" id="set-port" value="8766">
+        <button class="primary" onclick="reconnect()">Reconnect</button>
+      </div>
+      <div class="setting-group">
+        <h3>Appearance</h3>
+        <label>Chat Font Size</label>
+        <select id="set-font" onchange="document.getElementById('messages').style.fontSize=this.value+'px'">
+          <option value="12">Small</option>
+          <option value="13" selected>Normal</option>
+          <option value="15">Large</option>
+        </select>
+      </div>
+      <div class="setting-group">
+        <h3>Dashboard Info</h3>
+        <button onclick="wsSend('/system')">Refresh System Stats</button>
+        <button onclick="wsSend('/status')">Server Status</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+let ws = null;
+let statsInterval = null;
+
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(proto + '//' + location.host + '/ws');
+  ws.onopen = () => {
+    document.getElementById('status-dot').className = 'online';
+    document.getElementById('status-text').textContent = 'Connected';
+    addMsg('system', 'WebSocket connected');
+    startStats();
+  };
+  ws.onclose = () => {
+    document.getElementById('status-dot').className = 'offline';
+    document.getElementById('status-text').textContent = 'Disconnected';
+    stopStats();
+    setTimeout(connect, 3000);
+  };
+  ws.onmessage = (e) => {
+    try {
+      const d = JSON.parse(e.data);
+      if (d.type === 'response' || d.type === 'message') {
+        addMsg('iris', d.text || d.message || e.data);
+      } else if (d.type === 'error') {
+        addMsg('system', 'Error: ' + (d.text || 'unknown'));
+      } else if (d.type === 'connected') {
+        addMsg('system', d.text);
+      }
+    } catch { addMsg('iris', e.data); }
+  };
+  ws.onerror = () => {};
+}
+
+function wsSend(cmd) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({text: cmd}));
+    addMsg('user', cmd);
+  } else {
+    addMsg('system', 'Not connected.');
+  }
+}
+
+function sendMsg() {
+  const input = document.getElementById('input');
+  const text = input.value.trim();
+  if (!text) return;
+  addMsg('user', text);
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({text: text}));
+  } else {
+    fetch('/api/command', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text: text})
+    }).then(r=>r.json()).then(d=>addMsg('iris', d.message||'OK')).catch(e=>addMsg('system','Error: '+e));
+  }
+  input.value = '';
+}
+
+function addMsg(cls, text) {
+  const el = document.getElementById('messages');
+  const div = document.createElement('div');
+  div.className = 'msg ' + cls;
+  div.textContent = text;
+  const ts = document.createElement('div');
+  ts.className = 'ts';
+  ts.textContent = new Date().toLocaleTimeString();
+  div.appendChild(ts);
+  el.appendChild(div);
+  el.scrollTop = el.scrollHeight;
+}
+
+function startStats() {
+  fetchStats();
+  statsInterval = setInterval(fetchStats, 3000);
+}
+
+function stopStats() {
+  if (statsInterval) { clearInterval(statsInterval); statsInterval = null; }
+}
+
+function fetchStats() {
+  fetch('/api/state').then(r=>r.json()).then(s=>{
+    if (s.cpu !== undefined) {
+      const cpuEl = document.getElementById('cpu-bar');
+      cpuEl.style.width = s.cpu + '%';
+      cpuEl.style.background = s.cpu > 80 ? '#ff4444' : s.cpu > 60 ? '#ffaa00' : '#00d4ff';
+      document.getElementById('cpu-val').textContent = s.cpu + '%';
+    }
+    if (s.ram !== undefined) {
+      const ramEl = document.getElementById('ram-bar');
+      ramEl.style.width = s.ram + '%';
+      ramEl.style.background = s.ram > 80 ? '#ff4444' : s.ram > 60 ? '#ffaa00' : '#00ff88';
+      document.getElementById('ram-val').textContent = s.ram + '%';
+      if (s.ram_total) document.getElementById('ram-total').textContent = '(' + s.ram_total + ' GB)';
+    }
+    if (s.disk !== undefined) {
+      const diskEl = document.getElementById('disk-bar');
+      diskEl.style.width = s.disk + '%';
+      document.getElementById('disk-val').textContent = s.disk + '%';
+    }
+  }).catch(()=>{});
+}
+
+document.getElementById('input').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendMsg(); });
+
+document.querySelectorAll('#tabs button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#tabs button').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+    if (btn.dataset.tab === 'sessions') loadSessions();
+  });
+});
+
+function loadSessions() {
+  const el = document.getElementById('sessions-list');
+  el.innerHTML = '<p style="color:#666">Loading...</p>';
+  fetch('/api/sessions').then(r=>r.json()).then(data => {
+    if (!data.days || data.days.length === 0) {
+      el.innerHTML = '<p style="color:#666">No sessions yet.</p>';
+      return;
+    }
+    el.innerHTML = '';
+    data.days.forEach(day => {
+      const card = document.createElement('div');
+      card.style.cssText = 'background:#1a1a2a;border:1px solid #2a2a3a;border-radius:8px;padding:10px;margin-bottom:8px;cursor:pointer';
+      const header = document.createElement('div');
+      header.style.cssText = 'display:flex;justify-content:space-between;margin-bottom:4px';
+      header.innerHTML = `<span style="color:#00d4ff;font-weight:600">${day.date}</span><span style="color:#888;font-size:12px">${day.turns} turns, ${day.session_count} sessions</span>`;
+      card.appendChild(header);
+      day.sessions.slice(0,3).forEach(s => {
+        const row = document.createElement('div');
+        row.style.cssText = 'font-size:11px;color:#aaa;padding:2px 0;border-top:1px solid #2a2a3a';
+        const start = s.start ? s.start.slice(11,19) : '?';
+        row.textContent = `${start}  (${s.turn_count} turns)  ${s.preview || ''}`;
+        card.appendChild(row);
+      });
+      if (day.sessions.length > 3) {
+        const more = document.createElement('div');
+        more.style.cssText = 'font-size:11px;color:#555;padding:2px 0';
+        more.textContent = `... and ${day.sessions.length - 3} more sessions`;
+        card.appendChild(more);
+      }
+      card.onclick = () => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({text: `/sessions ${day.date}`}));
+        }
+      };
+      el.appendChild(card);
+    });
+  }).catch(e => { el.innerHTML = '<p style="color:#f44">Failed to load: ' + e.message + '</p>'; });
+}
+
+connect();
+</script>
+</body>
+</html>

@@ -23,12 +23,36 @@ class EventType:
     SYSTEM_METRIC = "system.metric"
     NOTIFICATION = "notification.show"
 
+    TASK_STARTED = "task.started"
+    TASK_COMPLETED = "task.completed"
+    TASK_FAILED = "task.failed"
+    TASK_PROGRESS = "task.progress"
+    TASK_PAUSED = "task.paused"
+    TASK_RESUMED = "task.resumed"
+
+    TOOL_STARTED = "tool.started"
+    TOOL_COMPLETED = "tool.completed"
+    TOOL_FAILED = "tool.failed"
+
+    PLANNER_STARTED = "planner.started"
+    PLANNER_COMPLETED = "planner.completed"
+
+    MEMORY_UPDATED = "memory.updated"
+    WORKFLOW_LEARNED = "workflow.learned"
+    VERIFICATION_COMPLETED = "verification.completed"
+    WORLD_UPDATED = "world.updated"
+
     ALL = [
         AGENT_STARTED, AGENT_TEXT_CHUNK, AGENT_TOOL_CALL,
         AGENT_STATUS, AGENT_FINISHED, AGENT_ERROR,
         AI_CORE_STATE, LISTENER_STATE,
         SPEECH_STARTED, SPEECH_TEXT, SPEECH_ERROR, TTS_FINISHED,
         SYSTEM_METRIC, NOTIFICATION,
+        TASK_STARTED, TASK_COMPLETED, TASK_FAILED, TASK_PROGRESS, TASK_PAUSED, TASK_RESUMED,
+        TOOL_STARTED, TOOL_COMPLETED, TOOL_FAILED,
+        PLANNER_STARTED, PLANNER_COMPLETED,
+        MEMORY_UPDATED, WORKFLOW_LEARNED, VERIFICATION_COMPLETED,
+        WORLD_UPDATED,
     ]
 
 
